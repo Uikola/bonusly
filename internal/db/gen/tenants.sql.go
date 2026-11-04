@@ -62,6 +62,32 @@ func (q *Queries) CreateTenant(ctx context.Context, arg CreateTenantParams) (Ten
 	return i, err
 }
 
+const getTenantByBotID = `-- name: GetTenantByBotID :one
+SELECT id, is_master, bot_id, username, title, token_encrypted, webhook_path, status, trial_ends_at, paid_until, client_ui_mode, created_at
+FROM tenants
+WHERE bot_id = $1
+`
+
+func (q *Queries) GetTenantByBotID(ctx context.Context, botID int64) (Tenant, error) {
+	row := q.db.QueryRow(ctx, getTenantByBotID, botID)
+	var i Tenant
+	err := row.Scan(
+		&i.ID,
+		&i.IsMaster,
+		&i.BotID,
+		&i.Username,
+		&i.Title,
+		&i.TokenEncrypted,
+		&i.WebhookPath,
+		&i.Status,
+		&i.TrialEndsAt,
+		&i.PaidUntil,
+		&i.ClientUiMode,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const getTenantByWebhookPath = `-- name: GetTenantByWebhookPath :one
 SELECT id, is_master, bot_id, username, title, token_encrypted, webhook_path, status, trial_ends_at, paid_until, client_ui_mode, created_at
 FROM tenants
@@ -86,4 +112,20 @@ func (q *Queries) GetTenantByWebhookPath(ctx context.Context, webhookPath string
 		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const updateTenantTitle = `-- name: UpdateTenantTitle :exec
+UPDATE tenants
+SET title = $2
+WHERE id = $1
+`
+
+type UpdateTenantTitleParams struct {
+	ID    int64  `json:"id"`
+	Title string `json:"title"`
+}
+
+func (q *Queries) UpdateTenantTitle(ctx context.Context, arg UpdateTenantTitleParams) error {
+	_, err := q.db.Exec(ctx, updateTenantTitle, arg.ID, arg.Title)
+	return err
 }

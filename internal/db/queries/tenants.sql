@@ -12,3 +12,13 @@ RETURNING *;
 SELECT *
 FROM tenants
 WHERE webhook_path = $1;
+
+-- name: GetTenantByBotID :one
+SELECT *
+FROM tenants
+WHERE bot_id = $1;
+
+-- name: UpdateTenantTitle :exec
+UPDATE tenants
+SET title = $2
+WHERE id = $1;

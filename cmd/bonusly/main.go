@@ -15,10 +15,14 @@ import (
 	"time"
 
 	"github.com/Uikola/bonusly/internal/bot"
+	"github.com/Uikola/bonusly/internal/bot/master"
 	"github.com/Uikola/bonusly/internal/config"
 	"github.com/Uikola/bonusly/internal/db"
+	"github.com/Uikola/bonusly/internal/db/gen"
 	"github.com/Uikola/bonusly/internal/logging"
 	"github.com/Uikola/bonusly/internal/server"
+	"github.com/Uikola/bonusly/internal/tenants"
+	"github.com/Uikola/bonusly/internal/tgx"
 )
 
 func main() {
@@ -67,8 +71,32 @@ func run() error {
 	}
 	defer pool.Close()
 
+	hc, err := tgx.NewHTTPClient(cfg.TGProxy, 15*time.Second)
+	if err != nil {
+		return fmt.Errorf("build telegram http client: %w", err)
+	}
+	tg := tgx.NewClient(hc)
+
+	cipher, err := tgx.NewCipher(cfg.TokenEncKey)
+	if err != nil {
+		return fmt.Errorf("init token cipher: %w", err)
+	}
+
+	tenantsSvc := tenants.NewService(pool, tg, cipher, cfg.WebhookBaseURL, cfg.TrialDays, logger)
+
+	masterSvc, err := master.New(master.Deps{
+		Client:  hc,
+		Token:   cfg.MasterBotToken,
+		Queries: gen.New(pool),
+		Tenants: tenantsSvc,
+		Logger:  logger,
+	})
+	if err != nil {
+		return fmt.Errorf("create master bot: %w", err)
+	}
+
 	registry := bot.NewRegistry(logger)
-	// Master bot wiring (onboarding flow) arrives with the onboarding stage.
+	registry.Register(cfg.MasterBotToken, masterSvc)
 
 	srv := &http.Server{
 		Addr:              cfg.Addr,

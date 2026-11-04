@@ -1,0 +1,286 @@
+// Package master implements the platform master bot: it onboards owners,
+// collects BotFather tokens and provisions child loyalty bots.
+package master
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	tele "gopkg.in/telebot.v3"
+
+	"github.com/Uikola/bonusly/internal/db/gen"
+	"github.com/Uikola/bonusly/internal/tenants"
+)
+
+// handlerTimeout bounds every DB/Telegram call made from handlers:
+// telebot runs handlers in goroutines without a request context.
+const handlerTimeout = 15 * time.Second
+
+// Deps wires the master bot.
+type Deps struct {
+	// Client is the shared HTTP client (with SOCKS5 proxy if configured).
+	Client *http.Client
+	// Token is the master bot token.
+	Token string
+	// Queries is the sqlc query set over the pool.
+	Queries *gen.Queries
+	// Tenants provisions child tenants.
+	Tenants *tenants.Service
+	// Logger receives handler and lifecycle logs.
+	Logger *slog.Logger
+}
+
+// Service owns the master bot and its onboarding flow.
+// It satisfies bot.Processor.
+type Service struct {
+	bot     *tele.Bot
+	q       *gen.Queries
+	tenants *tenants.Service
+	logger  *slog.Logger
+}
+
+// New builds the master bot and registers its handlers.
+func New(d Deps) (*Service, error) {
+	b, err := tele.NewBot(tele.Settings{
+		Token:  d.Token,
+		Client: d.Client,
+		OnError: func(err error, c tele.Context) {
+			d.Logger.Error("master handler error", "err", err)
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("create master bot: %w", err)
+	}
+
+	s := &Service{bot: b, q: d.Queries, tenants: d.Tenants, logger: d.Logger}
+
+	b.Handle("/start", s.onStart)
+	b.Handle("/cancel", s.onCancel)
+	b.Handle(&btnConsent, s.onConsent)
+	b.Handle(tele.OnText, s.onText)
+
+	return s, nil
+}
+
+// Bot exposes the underlying telebot instance.
+func (s *Service) Bot() *tele.Bot { return s.bot }
+
+// ProcessUpdate satisfies bot.Processor.
+func (s *Service) ProcessUpdate(upd tele.Update) { s.bot.ProcessUpdate(upd) }
+
+func (s *Service) onStart(c tele.Context) error {
+	uid := c.Sender().ID
+	ctx, cancel := handlerCtx()
+	defer cancel()
+
+	state, err := s.stateOf(ctx, uid)
+	if err != nil {
+		return err
+	}
+	if state == nil {
+		if err := s.saveState(ctx, uid, State{Step: StepConsent}); err != nil {
+			return err
+		}
+		return c.Send(textOffer, consentKB())
+	}
+	return s.prompt(c, *state)
+}
+
+func (s *Service) onCancel(c tele.Context) error {
+	uid := c.Sender().ID
+	ctx, cancel := handlerCtx()
+	defer cancel()
+
+	if err := s.q.DeleteOnboardingState(ctx, uid); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("delete onboarding state: %w", err)
+	}
+	return c.Send(textCancelDone)
+}
+
+func (s *Service) onConsent(c tele.Context) error {
+	uid := c.Sender().ID
+	ctx, cancel := handlerCtx()
+	defer cancel()
+
+	state, err := s.stateOf(ctx, uid)
+	if err != nil {
+		return err
+	}
+	if state == nil || state.Step != StepConsent {
+		// Stale button: silently acknowledge.
+		return c.Respond()
+	}
+
+	state.Step = StepAwaitToken
+	if err := s.saveState(ctx, uid, *state); err != nil {
+		return err
+	}
+	if err := c.Respond(); err != nil {
+		return err
+	}
+	return c.Edit(textTokenIntro, botfatherKB())
+}
+
+func (s *Service) onText(c tele.Context) error {
+	uid := c.Sender().ID
+	ctx, cancel := handlerCtx()
+	defer cancel()
+
+	state, err := s.stateOf(ctx, uid)
+	if err != nil {
+		return err
+	}
+	if state == nil {
+		return c.Send(textNoStart)
+	}
+
+	switch state.Step {
+	case StepConsent:
+		return c.Send(textOfferReminder, consentKB())
+	case StepAwaitToken:
+		return s.handleToken(ctx, c, uid, *state)
+	case StepAwaitTitle:
+		return s.handleTitle(ctx, c, uid, *state)
+	case StepAwaitRewards:
+		return s.handleReward(ctx, c, uid, *state)
+	default:
+		return c.Send(textUnknown)
+	}
+}
+
+func (s *Service) handleToken(ctx context.Context, c tele.Context, uid int64, state State) error {
+	token, ok := parseToken(c.Message().Text)
+	if !ok {
+		return c.Send(textTokenInvalid)
+	}
+
+	tenant, err := s.tenants.Create(ctx, tenants.CreateParams{Token: token, OwnerID: uid})
+	switch {
+	case errors.Is(err, tenants.ErrDuplicateBot):
+		return c.Send(textTokenDuplicate)
+	case err != nil:
+		s.logger.Error("create tenant", "err", err)
+		return c.Send(textTokenFailed)
+	}
+
+	state.TenantID = tenant.ID
+	state.Username = tenant.Username
+	state.Step = StepAwaitTitle
+	if err := s.saveState(ctx, uid, state); err != nil {
+		return err
+	}
+	return c.Send(fmt.Sprintf(textTitleIntro, tenant.Username))
+}
+
+func (s *Service) handleTitle(ctx context.Context, c tele.Context, uid int64, state State) error {
+	title, ok := validateTitle(c.Message().Text)
+	if !ok {
+		return c.Send(textTitleInvalid)
+	}
+	if err := s.tenants.UpdateTitle(ctx, state.TenantID, title); err != nil {
+		s.logger.Error("update tenant title", "err", err)
+		return c.Send(textGenericError)
+	}
+
+	state.Step = StepAwaitRewards
+	if err := s.saveState(ctx, uid, state); err != nil {
+		return err
+	}
+	return c.Send(textRewardIntro)
+}
+
+func (s *Service) handleReward(ctx context.Context, c tele.Context, uid int64, state State) error {
+	text := c.Message().Text
+	if isDone(text) {
+		if state.Collected == 0 {
+			return c.Send(textRewardsEmpty)
+		}
+		if err := s.q.DeleteOnboardingState(ctx, uid); err != nil {
+			s.logger.Error("delete onboarding state", "err", err)
+			return c.Send(textGenericError)
+		}
+		return c.Send(fmt.Sprintf(textDone, state.Username, state.Collected))
+	}
+
+	if state.Collected >= maxRewards {
+		return c.Send(textRewardsLimit)
+	}
+	title, cost, ok := parseRewardLine(text)
+	if !ok {
+		return c.Send(textRewardInvalid)
+	}
+	if _, err := s.q.CreateReward(ctx, gen.CreateRewardParams{
+		TenantID:   state.TenantID,
+		Title:      title,
+		CostPoints: cost,
+	}); err != nil {
+		s.logger.Error("create reward", "err", err)
+		return c.Send(textGenericError)
+	}
+
+	state.Collected++
+	state.Step = StepAwaitRewards
+	if err := s.saveState(ctx, uid, state); err != nil {
+		return err
+	}
+	if state.Collected >= maxRewards {
+		return c.Send(fmt.Sprintf(textRewardAcceptedLast, state.Collected, maxRewards))
+	}
+	return c.Send(fmt.Sprintf(textRewardAccepted, state.Collected, maxRewards))
+}
+
+// prompt repeats the instruction for the step the chat is stuck in.
+func (s *Service) prompt(c tele.Context, state State) error {
+	switch state.Step {
+	case StepConsent:
+		return c.Send(textOfferReminder, consentKB())
+	case StepAwaitToken:
+		return c.Send(textTokenIntro, botfatherKB())
+	case StepAwaitTitle:
+		return c.Send(fmt.Sprintf(textTitleIntro, state.Username))
+	case StepAwaitRewards:
+		return c.Send(textRewardIntro)
+	default:
+		return c.Send(textUnknown)
+	}
+}
+
+func (s *Service) stateOf(ctx context.Context, chatID int64) (*State, error) {
+	row, err := s.q.GetOnboardingState(ctx, chatID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get onboarding state: %w", err)
+	}
+	payload, err := decodeState(row.Payload)
+	if err != nil {
+		return nil, err
+	}
+	payload.Step = Step(row.Step)
+	return &payload, nil
+}
+
+func (s *Service) saveState(ctx context.Context, chatID int64, state State) error {
+	payload, err := state.encode()
+	if err != nil {
+		return err
+	}
+	if err := s.q.UpsertOnboardingState(ctx, gen.UpsertOnboardingStateParams{
+		ChatID:  chatID,
+		Step:    string(state.Step),
+		Payload: payload,
+	}); err != nil {
+		return fmt.Errorf("save onboarding state: %w", err)
+	}
+	return nil
+}
+
+func handlerCtx() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), handlerTimeout)
+}

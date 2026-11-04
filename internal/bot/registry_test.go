@@ -1,7 +1,6 @@
 package bot
 
 import (
-	"context"
 	"errors"
 	"io"
 	"log/slog"
@@ -17,11 +16,10 @@ type fakeProcessor struct {
 	calls []tele.Update
 }
 
-func (f *fakeProcessor) ProcessUpdate(_ context.Context, upd tele.Update) error {
+func (f *fakeProcessor) ProcessUpdate(upd tele.Update) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, upd)
-	return nil
 }
 
 func (f *fakeProcessor) callCount() int {
@@ -75,7 +73,7 @@ func TestRegistryRegisterDispatchRemove(t *testing.T) {
 		t.Fatalf("Len = %d, want 1", reg.Len())
 	}
 
-	if err := reg.Dispatch(context.Background(), WebhookPath("111:AAA"), strings.NewReader(`{"update_id":42}`)); err != nil {
+	if err := reg.Dispatch(WebhookPath("111:AAA"), strings.NewReader(`{"update_id":42}`)); err != nil {
 		t.Fatalf("Dispatch() error: %v", err)
 	}
 	if proc.callCount() != 1 {
@@ -86,7 +84,7 @@ func TestRegistryRegisterDispatchRemove(t *testing.T) {
 	if reg.Len() != 0 {
 		t.Fatalf("Len after Remove = %d, want 0", reg.Len())
 	}
-	err := reg.Dispatch(context.Background(), WebhookPath("111:AAA"), strings.NewReader(`{"update_id":42}`))
+	err := reg.Dispatch(WebhookPath("111:AAA"), strings.NewReader(`{"update_id":42}`))
 	if !errors.Is(err, ErrUnknownPath) {
 		t.Fatalf("Dispatch() error = %v, want ErrUnknownPath", err)
 	}
@@ -94,7 +92,7 @@ func TestRegistryRegisterDispatchRemove(t *testing.T) {
 
 func TestRegistryDispatchUnknownPath(t *testing.T) {
 	reg := NewRegistry(newTestLogger())
-	err := reg.Dispatch(context.Background(), "no-such-path", strings.NewReader(`{}`))
+	err := reg.Dispatch("no-such-path", strings.NewReader(`{}`))
 	if !errors.Is(err, ErrUnknownPath) {
 		t.Fatalf("Dispatch() error = %v, want ErrUnknownPath", err)
 	}
@@ -103,7 +101,7 @@ func TestRegistryDispatchUnknownPath(t *testing.T) {
 func TestRegistryDispatchBadJSON(t *testing.T) {
 	reg := NewRegistry(newTestLogger())
 	reg.Register("111:AAA", &fakeProcessor{})
-	err := reg.Dispatch(context.Background(), WebhookPath("111:AAA"), strings.NewReader(`not-json`))
+	err := reg.Dispatch(WebhookPath("111:AAA"), strings.NewReader(`not-json`))
 	if err == nil || errors.Is(err, ErrUnknownPath) {
 		t.Fatalf("Dispatch() error = %v, want unmarshal error", err)
 	}
@@ -122,7 +120,7 @@ func TestRegistryConcurrentAccess(t *testing.T) {
 		wg.Add(2)
 		go func(i int) {
 			defer wg.Done()
-			_ = reg.Dispatch(context.Background(), WebhookPath(tokenN(i)), strings.NewReader(`{"update_id":1}`))
+			_ = reg.Dispatch(WebhookPath(tokenN(i)), strings.NewReader(`{"update_id":1}`))
 		}(i)
 		go func(i int) {
 			defer wg.Done()
@@ -131,6 +129,8 @@ func TestRegistryConcurrentAccess(t *testing.T) {
 	}
 	wg.Wait()
 
+	// Dispatch is asynchronous by contract (telebot spawns handler goroutines),
+	// but the fake processor records synchronously.
 	for i, p := range procs {
 		if p.callCount() != 1 {
 			t.Fatalf("processor %d calls = %d, want 1", i, p.callCount())

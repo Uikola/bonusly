@@ -50,10 +50,10 @@ func (o Opts) readyz(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(req.Context(), 2*time.Second)
+	pingCtx, cancel := context.WithTimeout(req.Context(), 2*time.Second)
 	defer cancel()
 
-	if err := o.Pool.Ping(ctx); err != nil {
+	if err := o.Pool.Ping(pingCtx); err != nil {
 		o.Logger.Error("readiness check failed", "err", err)
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "database unavailable"})
 		return
@@ -67,10 +67,7 @@ func (o Opts) readyz(w http.ResponseWriter, req *http.Request) {
 func (o Opts) webhook(w http.ResponseWriter, req *http.Request) {
 	path := chi.URLParam(req, "path")
 
-	ctx, cancel := context.WithTimeout(req.Context(), 10*time.Second)
-	defer cancel()
-
-	switch err := o.Registry.Dispatch(ctx, path, req.Body); {
+	switch err := o.Registry.Dispatch(path, req.Body); {
 	case err == nil:
 	case errors.Is(err, bot.ErrUnknownPath):
 		o.Logger.Warn("webhook for unknown bot", "path", path)

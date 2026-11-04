@@ -1,7 +1,6 @@
 package server
 
 import (
-	"context"
 	"io"
 	"log/slog"
 	"net/http"
@@ -20,11 +19,10 @@ type fakeProcessor struct {
 	calls int
 }
 
-func (f *fakeProcessor) ProcessUpdate(_ context.Context, _ tele.Update) error {
+func (f *fakeProcessor) ProcessUpdate(_ tele.Update) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++
-	return nil
 }
 
 func (f *fakeProcessor) callCount() int {

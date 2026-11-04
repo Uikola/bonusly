@@ -2,7 +2,6 @@
 package bot
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -23,8 +22,10 @@ var ErrUnknownPath = errors.New("no bot registered for webhook path")
 
 // Processor handles decoded Telegram updates. *tele.Bot implements it;
 // the narrow interface keeps Registry testable without real bots.
+// Handlers run asynchronously inside telebot; their errors surface
+// through telebot Settings.OnError.
 type Processor interface {
-	ProcessUpdate(ctx context.Context, upd tele.Update) error
+	ProcessUpdate(upd tele.Update)
 }
 
 // Registry holds running bots and dispatches webhook updates by secret path.
@@ -69,7 +70,7 @@ func (r *Registry) Len() int {
 
 // Dispatch reads a Telegram update from body and hands it to the bot
 // registered under path. Returns ErrUnknownPath if path is not registered.
-func (r *Registry) Dispatch(ctx context.Context, path string, body io.Reader) error {
+func (r *Registry) Dispatch(path string, body io.Reader) error {
 	r.mu.RLock()
 	p, ok := r.bots[path]
 	r.mu.RUnlock()
@@ -85,9 +86,7 @@ func (r *Registry) Dispatch(ctx context.Context, path string, body io.Reader) er
 	if err := json.Unmarshal(raw, &upd); err != nil {
 		return fmt.Errorf("unmarshal update: %w", err)
 	}
-	if err := p.ProcessUpdate(ctx, upd); err != nil {
-		return fmt.Errorf("process update: %w", err)
-	}
+	p.ProcessUpdate(upd)
 	return nil
 }
 
