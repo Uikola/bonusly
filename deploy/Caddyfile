@@ -1,0 +1,7 @@
+# Production reverse proxy with automatic HTTPS (Caddy).
+# Deploy Caddy on the RF VPS, point DNS at it, replace the domain.
+# Webhook traffic from Telegram arrives inbound and is not throttled.
+
+bonusly.example.com {
+	reverse_proxy app:8080
+}

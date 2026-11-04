@@ -1,0 +1,44 @@
+BINARY_NAME := bonusly
+BUILD_DIR := bin
+GO := go
+
+.PHONY: build test vet lint fmt tidy sqlc key run compose-up compose-down clean help
+
+build: ## Build the binary into ./bin
+	$(GO) build -trimpath -o $(BUILD_DIR)/$(BINARY_NAME) ./cmd/bonusly
+
+test: ## Run all tests with the race detector
+	$(GO) test -race ./...
+
+vet: ## Run go vet
+	$(GO) vet ./...
+
+lint: ## Run golangci-lint
+	golangci-lint run ./...
+
+fmt: ## Format code
+	$(GO) fmt ./...
+
+tidy: ## Sync module dependencies
+	$(GO) mod tidy
+
+sqlc: ## Generate type-safe DB code from queries (requires sqlc)
+	sqlc generate
+
+key: ## Generate a TOKEN_ENC_KEY value for .env
+	$(GO) run ./cmd/bonusly -genkey
+
+run: ## Run the app locally (needs .env exported or direnv)
+	$(GO) run ./cmd/bonusly
+
+compose-up: ## Build and start postgres + app
+	docker compose -f deploy/docker-compose.yml up -d --build
+
+compose-down: ## Stop and remove containers
+	docker compose -f deploy/docker-compose.yml down
+
+clean: ## Remove build artifacts
+	rm -rf $(BUILD_DIR) coverage.out
+
+help: ## Show available targets
+	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
