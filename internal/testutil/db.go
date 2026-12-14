@@ -93,11 +93,11 @@ func open(t testing.TB, name string) *pgxpool.Pool {
 }
 
 // callerPackage returns the last path element of the package of the test
-// helper that called DB or DSN.
+// helper that called DB or DSN. It must be called from DB or DSN directly.
 func callerPackage() string {
 	pcs := make([]uintptr, 1)
-	// Frame 2 is the test helper that called DB or DSN.
-	runtime.Callers(2, pcs)
+	// Frames: 0 runtime.Callers, 1 callerPackage, 2 DB or DSN, 3 the test.
+	runtime.Callers(3, pcs)
 	full := runtime.FuncForPC(pcs[0]).Name()
 	pkg, _, _ := strings.Cut(full[strings.LastIndex(full, "/")+1:], ".")
 	return pkg
