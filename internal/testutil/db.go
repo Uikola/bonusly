@@ -18,13 +18,13 @@ import (
 	"github.com/Uikola/bonusly/internal/db"
 )
 
-// DSN returns the connection string of the per-package database with all
-// migrations applied and every application table emptied, for code that
-// takes a DSN rather than a pool. See DB for the rules.
+// DSN returns the connection string of the same per-package database DB
+// uses, for code that takes a DSN rather than a pool.
 func DSN(t testing.TB) string {
 	t.Helper()
-	_ = DB(t)
-	return withDatabase(t, strings.TrimSpace(os.Getenv("TEST_DATABASE_URL")), "bonusly_test_"+packageName())
+	name := "bonusly_test_" + callerPackage()
+	open(t, name)
+	return withDatabase(t, strings.TrimSpace(os.Getenv("TEST_DATABASE_URL")), name)
 }
 
 // DB returns a pool to a per-package database with all migrations applied
@@ -37,12 +37,16 @@ func DSN(t testing.TB) string {
 // The test is skipped when the variable is unset.
 func DB(t testing.TB) *pgxpool.Pool {
 	t.Helper()
+	return open(t, "bonusly_test_"+callerPackage())
+}
+
+func open(t testing.TB, name string) *pgxpool.Pool {
+	t.Helper()
 
 	base := strings.TrimSpace(os.Getenv("TEST_DATABASE_URL"))
 	if base == "" {
 		t.Skip("TEST_DATABASE_URL is not set")
 	}
-	name := "bonusly_test_" + packageName()
 	dsn := withDatabase(t, base, name)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -88,11 +92,12 @@ func DB(t testing.TB) *pgxpool.Pool {
 	return pool
 }
 
-// packageName returns the last path element of the calling test's package.
-func packageName() string {
+// callerPackage returns the last path element of the package of the test
+// helper that called DB or DSN.
+func callerPackage() string {
 	pcs := make([]uintptr, 1)
-	// Frame 3 is the test helper that called DB, inside the package under test.
-	runtime.Callers(3, pcs)
+	// Frame 2 is the test helper that called DB or DSN.
+	runtime.Callers(2, pcs)
 	full := runtime.FuncForPC(pcs[0]).Name()
 	pkg, _, _ := strings.Cut(full[strings.LastIndex(full, "/")+1:], ".")
 	return pkg
