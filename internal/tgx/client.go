@@ -26,9 +26,14 @@ type Client struct {
 	base string
 }
 
-// NewClient wraps an HTTP client built by NewHTTPClient.
-func NewClient(hc *http.Client) *Client {
-	return &Client{http: hc, base: DefaultAPIBase}
+// NewClient wraps an HTTP client built by NewHTTPClient. An empty base
+// selects DefaultAPIBase; otherwise it must be a Bot API server root
+// without a trailing slash.
+func NewClient(hc *http.Client, base string) *Client {
+	if base == "" {
+		base = DefaultAPIBase
+	}
+	return &Client{http: hc, base: base}
 }
 
 // User describes a Telegram user or bot as returned by getMe.

@@ -280,7 +280,7 @@ func (o *opts) client(timeoutSec int) (*tgx.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return tgx.NewClient(hc), nil
+	return tgx.NewClient(hc, os.Getenv("TG_API_URL")), nil
 }
 
 // relay long-polls getUpdates and forwards every update to the local webhook.

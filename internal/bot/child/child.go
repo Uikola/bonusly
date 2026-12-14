@@ -49,7 +49,9 @@ type Store interface {
 type Deps struct {
 	TenantID int64
 	// Token is the bot token in clear; it is never logged.
-	Token   string
+	Token string
+	// APIURL overrides the Telegram Bot API base URL (empty: public API).
+	APIURL  string
 	Client  *http.Client
 	Loyalty Loyalty
 	Store   Store
@@ -69,6 +71,7 @@ type Service struct {
 func New(d Deps) (*Service, error) {
 	b, err := tele.NewBot(tele.Settings{
 		Token:  d.Token,
+		URL:    d.APIURL,
 		Client: d.Client,
 		// User content (usernames, reward titles) must not be parsed as markup.
 		ParseMode: tele.ModeDefault,

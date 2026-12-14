@@ -46,6 +46,10 @@ type Config struct {
 	// TGProxy is an optional SOCKS5 proxy URL for Telegram API calls (TG_PROXY).
 	TGProxy string
 
+	// TGAPIURL overrides the Telegram Bot API base URL (TG_API_URL, optional):
+	// a self-hosted Bot API server, or a test double.
+	TGAPIURL string
+
 	// TrialDays is the child bot trial period in days (TRIAL_DAYS, default 14).
 	TrialDays time.Duration
 
@@ -83,6 +87,7 @@ func Load() (Config, error) {
 		WebhookBaseURL: strings.TrimSpace(os.Getenv("WEBHOOK_BASE_URL")),
 		TokenEncKey:    strings.TrimSpace(os.Getenv("TOKEN_ENC_KEY")),
 		TGProxy:        strings.TrimSpace(os.Getenv("TG_PROXY")),
+		TGAPIURL:       strings.TrimSpace(os.Getenv("TG_API_URL")),
 	}
 
 	if c.DatabaseURL == "" {
@@ -114,6 +119,14 @@ func Load() (Config, error) {
 	}
 	if c.Env != EnvLocal && c.Env != EnvProd {
 		return Config{}, fmt.Errorf("ENV must be %q or %q, got %q", EnvLocal, EnvProd, c.Env)
+	}
+
+	if c.TGAPIURL != "" {
+		u, err := url.Parse(c.TGAPIURL)
+		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+			return Config{}, fmt.Errorf("TG_API_URL must be an absolute http(s) URL, got %q", c.TGAPIURL)
+		}
+		c.TGAPIURL = strings.TrimRight(c.TGAPIURL, "/")
 	}
 
 	days, err := strconv.Atoi(envDefault("TRIAL_DAYS", "14"))

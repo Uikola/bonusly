@@ -29,6 +29,8 @@ type Deps struct {
 	Client *http.Client
 	// Token is the master bot token.
 	Token string
+	// APIURL overrides the Telegram Bot API base URL (empty: public API).
+	APIURL string
 	// Queries is the sqlc query set over the pool.
 	Queries *gen.Queries
 	// Tenants provisions child tenants.
@@ -67,6 +69,7 @@ type Service struct {
 func New(d Deps) (*Service, error) {
 	b, err := tele.NewBot(tele.Settings{
 		Token:  d.Token,
+		URL:    d.APIURL,
 		Client: d.Client,
 		// User content (bot usernames) must not be parsed as markup.
 		ParseMode: tele.ModeDefault,

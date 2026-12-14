@@ -18,6 +18,15 @@ import (
 	"github.com/Uikola/bonusly/internal/db"
 )
 
+// DSN returns the connection string of the per-package database with all
+// migrations applied and every application table emptied, for code that
+// takes a DSN rather than a pool. See DB for the rules.
+func DSN(t testing.TB) string {
+	t.Helper()
+	_ = DB(t)
+	return withDatabase(t, strings.TrimSpace(os.Getenv("TEST_DATABASE_URL")), "bonusly_test_"+packageName())
+}
+
 // DB returns a pool to a per-package database with all migrations applied
 // and every application table emptied. Each call leaves a clean state, so
 // tests inside one package must not run in parallel.
