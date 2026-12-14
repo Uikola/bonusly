@@ -194,6 +194,12 @@ func Build(ctx context.Context, cfg config.Config) (a *App, err error) {
 				Logger:         logger,
 			},
 			Web: http.FS(web.FS),
+			Ready: []func() error{func() error {
+				if !manager.Loaded() {
+					return errors.New("child bots not loaded")
+				}
+				return nil
+			}},
 		}),
 		Manager:  manager,
 		Billing:  scheduler,

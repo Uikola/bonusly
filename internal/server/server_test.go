@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -127,4 +128,19 @@ func TestWebhook(t *testing.T) {
 			t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
 		}
 	})
+}
+
+func TestReadyzExtraCheck(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	h := New(Opts{
+		Logger:   logger,
+		Registry: bot.NewRegistry(logger, testKey),
+		Ready:    []func() error{func() error { return errors.New("child bots not loaded") }},
+	})
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "child bots not loaded") {
+		t.Fatalf("readyz = %d %q, want 503 naming the failing check", rec.Code, rec.Body.String())
+	}
 }

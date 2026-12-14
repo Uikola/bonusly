@@ -4,16 +4,17 @@
 
 | Слой                | Выбор                                                                 |
 |---------------------|-----------------------------------------------------------------------|
-| Язык                | Go 1.22+                                                              |
+| Язык                | Go 1.27                                                               |
 | Боты                | [telebot v3](https://github.com/tucnak/telebot)                       |
-| HTTP-роутер         | chi (вебхуки + REST API)                                              |
+| HTTP-роутер         | chi (вебхуки + REST API + статика Mini App)                            |
 | БД                  | PostgreSQL 16                                                         |
 | Драйвер/запросы     | pgx v5 + sqlc (типизированные запросы)                                |
-| Миграции            | goose                                                                 |
-| Шифрование токенов  | AES-GCM (stdlib `crypto/aes`)                                         |
+| Миграции            | goose (применяются при старте)                                        |
+| Шифрование токенов  | AES-256-GCM (stdlib `crypto/aes`)                                     |
 | Исходящие к TG API  | `http.Transport` + `golang.org/x/net/proxy` (SOCKS5)                  |
-| Mini App            | Vue 3 через CDN (без сборки) + Tailwind standalone CLI + html5-qrcode |
-| Статика             | Go `embed` — фронт вшит в бинарник                                    |
+| Mini App            | Vue 3 + telegram-web-app.js + html5-qrcode; библиотеки вшиты в бинарник (`make vendor`), без сборки. Стили — руками на переменных темы Telegram |
+| Статика             | Go `embed` — фронт и юридические страницы вшиты в бинарник            |
+| Тесты               | юнит; интеграционные на настоящем Postgres; сквозной сценарий с фейковым Bot API (`internal/e2e`) |
 | Инфра               | Docker Compose, Caddy (TLS), VPS в РФ + зарубежный VPS под SOCKS5     |
 
 ## Требования, определившие архитектуру
@@ -22,93 +23,132 @@
    (Timeweb Cloud / Selectel / VK Cloud)
 2. **Замедление `api.telegram.org` из РФ**: входящие вебхуки идут свободно,
    исходящие вызовы API — через SOCKS5-прокси на зарубежном VPS
-   (резерв: свой Telegram Bot API server на том же VPS, свой `APIURL` у telebot)
-3. **Все боты в одном процессе**: реестр `map[tenantID]*tele.Bot`; мастер-бот —
-   тот же tenant с особым флагом. Апдейты: `POST /webhook/{secret_path}` →
-   поиск бота → `bot.ProcessUpdate()`. Вебхук ставится при онбординге,
-   путь = hash токена
-4. **Задел под MAX (Phase 2)**: доменная логика (баллы, каталог, роли) не знает
-   о мессенджере; транспорт (telebot, форматирование) — отдельный слой
+   (резерв: свой Telegram Bot API server, `TG_API_URL`)
+3. **Все боты в одном процессе**: реестр `map[путь]→бот`; мастер-бот —
+   такой же участник реестра. Апдейты: `POST /webhook/{secret_path}` →
+   проверка секрета → поиск бота → `bot.ProcessUpdate()`. Вебхук ставится при
+   онбординге, путь = усечённый SHA-256 токена, секрет вебхука = HMAC от ключа
+   шифрования — оба детерминированы, ничего не хранится
+4. **Задел под MAX (Phase 2)**: домен (`internal/loyalty`) не знает о
+   мессенджере; транспорт (`internal/bot/*`, `internal/api`) — отдельные слои
 
 ## Структура проекта
 
 ```
 bonusly/
-├── cmd/bonusly/main.go
+├── cmd/
+│   ├── bonusly/            # main: флаги, конфиг, сигналы
+│   └── tgdev/              # локальный тест-инструмент: relay, getme, webhook-info
 ├── internal/
-│   ├── config/                  # env-конфиг
+│   ├── app/                # проводка всех сервисов (используется и main, и e2e)
+│   ├── config/             # env-конфиг с валидацией
 │   ├── db/
-│   │   ├── migrations/          # goose SQL-миграции
-│   │   ├── queries/             # sqlc-запросы
-│   │   └── gen/                 # сгенерированный код sqlc
+│   │   ├── migrations/     # goose SQL-миграции
+│   │   ├── queries/        # sqlc-запросы
+│   │   └── gen/            # сгенерированный код sqlc
 │   ├── bot/
-│   │   ├── registry.go          # реестр ботов + webhook-роутинг
-│   │   ├── master/              # онбординг-флоу мастер-бота
-│   │   └── child/               # клиентские флоу child-ботов
-│   ├── domain/                  # бизнес-логика (без мессенджера)
-│   ├── api/                     # REST (chi) для Mini App
-│   │   ├── auth.go              # валидация Telegram initData (HMAC)
-│   │   ├── handlers/
-│   │   └── middleware.go
-│   └── tgx/                     # TG API клиент через прокси, шифрование токенов
-├── web/                         # Mini App статика
-│   ├── admin/                   # панель владельца
-│   └── scanner/                 # сканер админа
-├── deploy/                      # docker-compose, Caddyfile
+│   │   ├── registry.go     # реестр ботов, секреты вебхуков, маршрутизация
+│   │   ├── manager.go      # жизненный цикл child-ботов: Load/Attach/Detach
+│   │   ├── master/         # онбординг, меню владельца, /pay, команды оператора
+│   │   └── child/          # чат заведения: карта, каталог, скан, /join, /panel
+│   ├── loyalty/            # домен: клиенты, баллы, награды, выдачи, сотрудники
+│   ├── tenants/            # создание/удаление tenant'а, вебхук, шифрование токена
+│   ├── billing/            # триал, напоминания, приостановка, активация
+│   ├── api/                # REST для Mini App: initData, сканер, панель, фото
+│   ├── server/             # chi: health, вебхуки, /api, /app, /legal
+│   ├── tgx/                # клиент Bot API, SOCKS5, AES-GCM
+│   ├── testutil/          # базы для интеграционных тестов, подпись initData
+│   └── e2e/                # сквозной сценарий + фейковый Bot API
+├── web/                    # Mini App (admin, scanner), стили, vendor, legal
+├── deploy/                 # Dockerfile, compose (+prod), Caddyfile, скрипты
 └── docs/
 ```
 
+Импорты направлены только внутрь: `cmd/*` → `app` → транспорт (`bot/*`,
+`api`, `server`) → домен (`loyalty`, `tenants`, `billing`) → инфраструктура
+(`db/gen`, `tgx`). Интерфейсы объявляются на стороне потребителя
+(`bot.Processor`, `billing.BotControl`, `api.Loyalty`, `child.Loyalty`), поэтому
+каждый слой тестируется с фейками.
+
 ## Схема БД
 
-| Таблица        | Поля (ключевые)                                                                     |
-|----------------|-------------------------------------------------------------------------------------|
-| `tenants`      | bot_id, username, title, token_encrypted, webhook_path, status (`trial/active/suspended`), trial_ends, paid_until, created_at |
-| `members`      | tenant_id, tg_id, роль (`owner/admin`), created_at                                  |
-| `clients`      | tenant_id, tg_id, username, card_code (секрет QR), points, created_at; unique(tenant_id, tg_id) |
-| `rewards`      | tenant_id, title, cost_points, photo_path, active                                   |
-| `point_events` | tenant_id, client_id, delta, source (scan/manual), member_id, created_at — аудит    |
-| `redemptions`  | tenant_id, client_id, reward_id, code_secret, status (`issued/redeemed`), issued_at, redeemed_at |
-| `campaigns`    | задел под рассылки (пустая в MVP)                                                   |
+| Таблица            | Поля (ключевые)                                                                     |
+|--------------------|-------------------------------------------------------------------------------------|
+| `tenants`          | bot_id, username, title, token_encrypted, webhook_path, status (`trial/active/suspended`), trial_ends_at, paid_until, trial_reminder_sent_at, suspended_at, payment_notified_at, client_ui_mode |
+| `members`          | tenant_id, tg_id, username, роль (`owner/admin`), created_at                        |
+| `member_invites`   | tenant_id, tg_id, username, code (6 цифр), expires_at, used_at                      |
+| `clients`          | tenant_id, tg_id, username, card_code (`C-…`), points; unique(tenant_id, tg_id)     |
+| `rewards`          | tenant_id, title, cost_points, photo_path, active                                   |
+| `point_events`     | tenant_id, client_id, delta, source (`scan/manual/app/system`), member_id, created_at |
+| `redemptions`      | tenant_id, client_id, reward_id, code_secret (`R-…`), status (`issued/redeemed`), issued_at, redeemed_at |
+| `campaigns`        | задел под рассылки (пустая в MVP)                                                   |
+| `onboarding_states`| chat_id, step, payload — состояние онбординга в мастер-боте                         |
+| `owner_consents`   | tg_id, accepted_at, offer_version — согласия на обработку ПДн                       |
 
-`tenants.client_ui_mode` — зарезервировано (`chat` в MVP).
+Публичный идентификатор заведения (slug) — `tenants.webhook_path`.
 
 ## Ключевые флоу
 
 ### Онбординг владельца (мастер-бот)
 
-1. `/start` → оферта + чекбокс согласия на обработку ПДн
+1. `/start` → оферта + ссылки на оферту/политику + кнопка согласия (записывается
+   в `owner_consents`); у владельца с ботами вместо этого меню его ботов
 2. Пошаговая инструкция BotFather (deep-link `t.me/BotFather`)
-3. Владелец присылает токен (regex `^\d+:[\w-]{30,}$`)
-4. Валидация `getMe` через прокси → создание tenant → `SetWebhook` с уникальным
-   путём → бот подключён к реестру
-5. Мини-онбординг: название заведения, 2–3 первые награды → ссылка на панель
+3. Токен (regex, токен мастер-бота отвергается) → `getMe` → `setWebhook` с секретом
+   → tenant + owner в одной транзакции → child-бот поднимается сразу
+4. Название заведения → до 3 наград («Название цена») → «готово»
 
-### Клиент (chat child-бота)
+### Клиент (chat бота заведения)
 
-`/start` → регистрация → «карта» с QR (`t.me/{bot}?startapp={card_code}`)
-→ каталог inline-кнопками → покупка награды → QR выдачи → сканирование админом.
+`/start` → регистрация → меню: «Моя карта» (фото с QR `t.me/{bot}?start=C-…`),
+«Каталог наград», «Мои баллы». Покупка: тап по награде → «Купить» →
+списание (атомарное, баланс не уходит в минус) → QR выдачи (`…?start=R-…`).
 
-### Сканер (Mini App, роль admin)
+### Сотрудник
 
-initData-авторизация → проверка роли → html5-qrcode (или ручной ввод кода)
-→ начисление «+1» / подтверждение выдачи награды.
+Сканирует QR клиента камерой телефона → открывается бот → `/start C-…` → +1 балл
+(кулдаун 5 минут на клиента). QR выдачи → «Выдача подтверждена». Ввод руками:
+`/add C-…`, `/redeem R-…`. Подключение сотрудника: `/join` → 6-значный код →
+владелец вводит его в панели. `/panel` открывает Mini App (сканер; владельцу —
+и панель).
 
-### Панель владельца (Mini App, роль owner)
+### Сканер (Mini App)
 
-Каталог CRUD с фото · админы · счётчики (клиенты/визиты/выдачи) · подписка.
+`initData`-авторизация (HMAC токеном бота заведения) → роль → камера
+(html5-qrcode) или ввод кода → `POST /api/{slug}/scan` → тот же доменный
+метод `Scan`, что и в чате.
 
-### Биллинг (MVP — ручная активация)
+### Панель владельца (Mini App)
 
-- `trial_ends = created + 14d`
-- Cron-джоба (goroutine + ticker в том же процессе):
-  напоминание за 3 дня → suspend по истечении (`deleteWebhook` +
-  уведомление владельцу) → активация после оплаты
-- Оплата: СБП-перевод, чеки НПД через «Мой налог» (вручную или API)
-- Автоматизация оплаты — после пилота
+Каталог CRUD с фото (JPEG/PNG ≤ 3 МБ) · сотрудники · счётчики · подписка.
+REST: `/api/{slug}/…`, роли `owner`/`admin`; у приостановленного бота доступны
+только `/me` и `/subscription`.
+
+### Биллинг
+
+Планировщик в том же процессе (`BILLING_INTERVAL`): напоминания за 3 дня и за
+день до конца триала → приостановка (detach, `deleteWebhook`, уведомление
+владельцу) → после оплаты оператор активирует: `/activate <id>` в мастер-боте
+→ вебхук ставится заново, бот поднимается. Заявка владельца: `/pay` →
+«Я оплатил» → уведомление оператору (`PLATFORM_ADMIN_TG_ID`).
+
+## Безопасность
+
+- Вебхуки: путь — 128 бит хеша токена; каждый запрос сверяется с секретом
+  за постоянное время; без секрета апдейт отбрасывается (ответ 200).
+- Токены ботов: AES-256-GCM в БД, в логи не пишутся (сетевые ошибки
+  очищаются от токена: `bot.Redact`).
+- Mini App: подпись `initData` проверяется на каждом запросе токеном именно
+  этого заведения; срок жизни сессии — `INITDATA_MAX_AGE`.
+- Начисления и списания — транзакции с блокировкой строки клиента; списание
+  не уходит в минус, повторная выдача невозможна (status guard).
+- Пользовательский текст отправляется без parse mode (никаких сбоёв из-за
+  `_` и `*` в именах).
 
 ## Инфраструктура
 
-- **Основной VPS (РФ)**: Go-приложение + PostgreSQL + Caddy (TLS для вебхуков)
-- **Прокси VPS (за рубежом)**: SOCKS5 для исходящих к `api.telegram.org`
-- Бэкапы: `pg_dump` по cron
-- Мониторинг MVP: healthcheck-эндпоинт + алерты себе в Telegram
+- **Основной VPS (РФ)**: приложение + PostgreSQL + Caddy (TLS)
+- **Прокси VPS (за рубежом)**: SOCKS5 для исходящих к `api.telegram.org`,
+  только поверх WireGuard
+- Бэкапы `pg_dump` по cron, healthcheck с алертом в мастер-бот
+- Подробности: [05-deploy.md](05-deploy.md)

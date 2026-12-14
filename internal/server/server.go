@@ -27,6 +27,9 @@ type Opts struct {
 	API *api.Opts
 	// Web serves the embedded Mini App static files when non-nil.
 	Web http.FileSystem
+	// Ready holds extra readiness checks, e.g. "child bots are loaded".
+	// /readyz reports 503 while any of them fails.
+	Ready []func() error
 }
 
 // New builds the root http.Handler.
@@ -54,8 +57,15 @@ func (o Opts) healthz(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
-// readyz reports readiness: the database must answer a ping.
+// readyz reports readiness: every extra check must pass and the database
+// must answer a ping.
 func (o Opts) readyz(w http.ResponseWriter, req *http.Request) {
+	for _, check := range o.Ready {
+		if err := check(); err != nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": err.Error()})
+			return
+		}
+	}
 	if o.Pool == nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "database not configured"})
 		return
