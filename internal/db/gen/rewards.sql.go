@@ -35,3 +35,64 @@ func (q *Queries) CreateReward(ctx context.Context, arg CreateRewardParams) (Rew
 	)
 	return i, err
 }
+
+const getReward = `-- name: GetReward :one
+SELECT id, tenant_id, title, cost_points, photo_path, active, created_at
+FROM rewards
+WHERE tenant_id = $1 AND id = $2
+`
+
+type GetRewardParams struct {
+	TenantID int64 `json:"tenant_id"`
+	ID       int64 `json:"id"`
+}
+
+func (q *Queries) GetReward(ctx context.Context, arg GetRewardParams) (Reward, error) {
+	row := q.db.QueryRow(ctx, getReward, arg.TenantID, arg.ID)
+	var i Reward
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.Title,
+		&i.CostPoints,
+		&i.PhotoPath,
+		&i.Active,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const listActiveRewards = `-- name: ListActiveRewards :many
+SELECT id, tenant_id, title, cost_points, photo_path, active, created_at
+FROM rewards
+WHERE tenant_id = $1 AND active
+ORDER BY cost_points, id
+`
+
+func (q *Queries) ListActiveRewards(ctx context.Context, tenantID int64) ([]Reward, error) {
+	rows, err := q.db.Query(ctx, listActiveRewards, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Reward
+	for rows.Next() {
+		var i Reward
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.Title,
+			&i.CostPoints,
+			&i.PhotoPath,
+			&i.Active,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

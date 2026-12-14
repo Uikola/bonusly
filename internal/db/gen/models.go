@@ -35,6 +35,16 @@ type Member struct {
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
 }
 
+type MemberInvite struct {
+	ID        int64              `json:"id"`
+	TenantID  int64              `json:"tenant_id"`
+	TgID      int64              `json:"tg_id"`
+	Code      string             `json:"code"`
+	ExpiresAt pgtype.Timestamptz `json:"expires_at"`
+	UsedAt    pgtype.Timestamptz `json:"used_at"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+}
+
 type OnboardingState struct {
 	ChatID    int64              `json:"chat_id"`
 	Step      string             `json:"step"`

@@ -24,3 +24,102 @@ func (q *Queries) CreateMember(ctx context.Context, arg CreateMemberParams) erro
 	_, err := q.db.Exec(ctx, createMember, arg.TenantID, arg.TgID, arg.Role)
 	return err
 }
+
+const deleteMember = `-- name: DeleteMember :execrows
+DELETE FROM members
+WHERE tenant_id = $1 AND id = $2 AND role <> 'owner'
+`
+
+type DeleteMemberParams struct {
+	TenantID int64 `json:"tenant_id"`
+	ID       int64 `json:"id"`
+}
+
+func (q *Queries) DeleteMember(ctx context.Context, arg DeleteMemberParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteMember, arg.TenantID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const getMember = `-- name: GetMember :one
+SELECT id, tenant_id, tg_id, role, created_at
+FROM members
+WHERE tenant_id = $1 AND tg_id = $2
+`
+
+type GetMemberParams struct {
+	TenantID int64 `json:"tenant_id"`
+	TgID     int64 `json:"tg_id"`
+}
+
+func (q *Queries) GetMember(ctx context.Context, arg GetMemberParams) (Member, error) {
+	row := q.db.QueryRow(ctx, getMember, arg.TenantID, arg.TgID)
+	var i Member
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.TgID,
+		&i.Role,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const getMemberByID = `-- name: GetMemberByID :one
+SELECT id, tenant_id, tg_id, role, created_at
+FROM members
+WHERE tenant_id = $1 AND id = $2
+`
+
+type GetMemberByIDParams struct {
+	TenantID int64 `json:"tenant_id"`
+	ID       int64 `json:"id"`
+}
+
+func (q *Queries) GetMemberByID(ctx context.Context, arg GetMemberByIDParams) (Member, error) {
+	row := q.db.QueryRow(ctx, getMemberByID, arg.TenantID, arg.ID)
+	var i Member
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.TgID,
+		&i.Role,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const listMembers = `-- name: ListMembers :many
+SELECT id, tenant_id, tg_id, role, created_at
+FROM members
+WHERE tenant_id = $1
+ORDER BY created_at, id
+`
+
+func (q *Queries) ListMembers(ctx context.Context, tenantID int64) ([]Member, error) {
+	rows, err := q.db.Query(ctx, listMembers, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Member
+	for rows.Next() {
+		var i Member
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.TgID,
+			&i.Role,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
