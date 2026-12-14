@@ -1,7 +1,19 @@
-# Production reverse proxy with automatic HTTPS (Caddy).
-# Deploy Caddy on the RF VPS, point DNS at it, replace the domain.
-# Webhook traffic from Telegram arrives inbound and is not throttled.
+# Reverse proxy with automatic HTTPS. The domain comes from BONUSLY_DOMAIN
+# (see docker-compose.prod.yml); inbound webhook traffic from Telegram is
+# not throttled in RF, only outbound calls are (those go through TG_PROXY).
+{$BONUSLY_DOMAIN} {
+	encode zstd gzip
 
-bonusly.example.com {
+	# Reward photos are capped at 3 MB by the app; leave room for multipart.
+	request_body {
+		max_size 4MB
+	}
+
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy same-origin
+		-Server
+	}
+
 	reverse_proxy app:8080
 }

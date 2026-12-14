@@ -1,0 +1,17 @@
+# WireGuard между основным VPS (РФ) и прокси-VPS. Пример для стороны РФ.
+# Ключи: wg genkey | tee privatekey | wg pubkey > publickey;
+# общий PresharedKey — wg genpsk на одной стороне и переносится на другую.
+# Порт WireGuard открывается в firewall только для адреса второй стороны.
+
+[Interface]
+Address = 10.10.0.2/24
+ListenPort = 51820
+PrivateKey = <приватный ключ этого сервера>
+
+[Peer]
+# Прокси-VPS
+PublicKey = <публичный ключ прокси-VPS>
+PresharedKey = <общий preshared key>
+AllowedIPs = 10.10.0.1/32
+Endpoint = <адрес прокси-VPS>:51820
+PersistentKeepalive = 25

@@ -28,3 +28,14 @@ make vet    # go vet
 
 Архитектура и продуктовые решения: [docs/](docs/)
 Задачи до завершения MVP и протокол ручного тестирования: [docs/tasks/](docs/tasks/)
+
+## Деплой
+
+Продакшн — Docker Compose + Caddy на VPS в РФ, SOCKS5 для Telegram API поверх
+WireGuard, бэкапы и healthcheck по cron: [docs/05-deploy.md](docs/05-deploy.md).
+
+Перед первым запуском Mini App скачай библиотеки фронта (нужна сеть):
+
+```bash
+make vendor
+```
