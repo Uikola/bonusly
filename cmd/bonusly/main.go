@@ -29,6 +29,7 @@ import (
 	"github.com/Uikola/bonusly/internal/server"
 	"github.com/Uikola/bonusly/internal/tenants"
 	"github.com/Uikola/bonusly/internal/tgx"
+	"github.com/Uikola/bonusly/web"
 )
 
 func main() {
@@ -197,6 +198,7 @@ func run() error {
 				MaxInitDataAge: cfg.InitDataMaxAge,
 				Logger:         logger,
 			},
+			Web: http.FS(web.FS),
 		}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,

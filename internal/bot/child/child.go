@@ -90,6 +90,7 @@ func New(d Deps) (*Service, error) {
 	b.Handle("/add", s.onAdd)
 	b.Handle("/redeem", s.onRedeem)
 	b.Handle("/join", s.onJoin)
+	b.Handle("/panel", s.onPanel)
 
 	for _, btn := range []tele.Btn{btnMenuCard, btnMenuCatalog, btnMenuBalance} {
 		b.Handle(&btn, s.onMenu)
@@ -111,6 +112,7 @@ func commands() []tele.Command {
 		{Text: "card", Description: "Моя карта с QR-кодом"},
 		{Text: "catalog", Description: "Каталог наград"},
 		{Text: "balance", Description: "Мои баллы"},
+		{Text: "panel", Description: "Панель управления и сканер"},
 		{Text: "help", Description: "Как пользоваться"},
 	}
 }
@@ -300,6 +302,39 @@ func (s *Service) onBuyConfirm(c tele.Context) error {
 	defer cancel()
 	r, err := s.buyConfirm(ctx, u, c.Data())
 	return deliver(c, r, err)
+}
+
+// onPanel opens the Mini Apps: the owner gets the panel and the scanner,
+// other staff the scanner alone.
+func (s *Service) onPanel(c tele.Context) error {
+	u, ok := senderOf(c)
+	if !ok {
+		return nil
+	}
+	ctx, cancel := handlerCtx()
+	defer cancel()
+
+	member, isStaff, err := s.deps.Loyalty.Member(ctx, s.deps.TenantID, u.ID)
+	if err != nil {
+		return fmt.Errorf("lookup member: %w", err)
+	}
+	if !isStaff {
+		return c.Send(textPanelForClients)
+	}
+	tenant, err := s.tenant(ctx)
+	if err != nil {
+		return err
+	}
+
+	base := s.deps.WebhookBaseURL + "/app/" + tenant.WebhookPath
+	kb := &tele.ReplyMarkup{}
+	scanner := tele.Btn{Text: "Сканер QR-кодов", WebApp: &tele.WebApp{URL: base + "/scanner/"}}
+	if member.Role == loyalty.RoleOwner {
+		kb.Inline(kb.Row(tele.Btn{Text: "Панель управления", WebApp: &tele.WebApp{URL: base + "/admin/"}}, scanner))
+	} else {
+		kb.Inline(kb.Row(scanner))
+	}
+	return c.Send(textPanel, kb)
 }
 
 // deepLink builds the URL printed in QR codes: opening it sends

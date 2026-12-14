@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Панель управления</title>
+  <link rel="stylesheet" href="/app/assets/app.css">
+</head>
+<body>
+  <div id="app" v-cloak>
+    <header class="topbar">
+      <div class="venue">
+        <div class="venue__title">{{ me.tenant.title }}</div>
+        <div class="venue__sub">@{{ me.tenant.username }}</div>
+      </div>
+    </header>
+
+    <nav class="tabs">
+      <button v-for="t in tabs" :key="t.id" type="button"
+              class="tabs__item" :class="{ 'tabs__item--active': tab === t.id }"
+              @click="tab = t.id">{{ t.title }}</button>
+    </nav>
+
+    <main class="page">
+      <div v-if="fatal" class="notice notice--error">{{ fatal }}</div>
+
+      <template v-else>
+        <section v-if="tab === 'catalog'" class="page">
+          <form class="card form" @submit.prevent="addReward">
+            <input class="input" v-model.trim="draft.title" maxlength="100" placeholder="Название награды" required>
+            <input class="input input--cost" v-model.number="draft.cost" type="number" min="1" max="9999" placeholder="Цена, баллы" required>
+            <button class="btn" :disabled="busy">Добавить</button>
+          </form>
+
+          <p v-if="!rewards.length" class="empty">В каталоге пока пусто — добавьте первую награду.</p>
+
+          <article v-for="r in rewards" :key="r.id" class="card reward" :class="{ 'reward--inactive': !r.active }">
+            <label class="reward__photo" :title="r.photo_url ? 'Заменить фото' : 'Добавить фото'">
+              <img v-if="r.photo_url" :src="r.photo_url" alt="">
+              <span v-else>Фото</span>
+              <input type="file" accept="image/*" @change="uploadPhoto(r, $event)">
+            </label>
+            <div class="reward__body">
+              <template v-if="editing === r.id">
+                <input class="input" v-model.trim="edit.title" maxlength="100">
+                <div class="row">
+                  <input class="input input--cost" v-model.number="edit.cost" type="number" min="1" max="9999">
+                  <button class="btn" type="button" :disabled="busy" @click="saveEdit(r)">Сохранить</button>
+                  <button class="btn btn--ghost" type="button" @click="editing = null">Отмена</button>
+                </div>
+              </template>
+              <template v-else>
+                <div class="reward__title">{{ r.title }}</div>
+                <div class="reward__cost">{{ points(r.cost_points) }}</div>
+                <div class="row">
+                  <button class="btn btn--ghost" type="button" @click="startEdit(r)">Изменить</button>
+                  <button class="btn btn--ghost" type="button" @click="toggleReward(r)">{{ r.active ? 'Скрыть' : 'Показать' }}</button>
+                  <button class="btn btn--ghost btn--danger" type="button" @click="removeReward(r)">Удалить</button>
+                </div>
+              </template>
+            </div>
+          </article>
+        </section>
+
+        <section v-else-if="tab === 'staff'" class="page">
+          <form class="card form" @submit.prevent="addMember">
+            <input class="input input--code" v-model.trim="invite" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="Код сотрудника" required>
+            <button class="btn" :disabled="busy">Добавить</button>
+          </form>
+          <p class="hint">Пусть сотрудник откроет бота заведения и отправит /join — он получит шестизначный код, действующий 10 минут.</p>
+          <article v-for="m in members" :key="m.id" class="card row">
+            <div style="flex: 1 1 0">
+              <div class="reward__title">{{ m.username ? '@' + m.username : 'Сотрудник ' + m.tg_id }}</div>
+              <div class="reward__cost">{{ m.role === 'owner' ? 'Владелец' : 'Сотрудник' }} · с {{ formatDate(m.created_at) }}</div>
+            </div>
+            <button v-if="m.role !== 'owner'" class="btn btn--ghost btn--danger" type="button" @click="removeMember(m)">Удалить</button>
+          </article>
+        </section>
+
+        <section v-else-if="tab === 'stats'" class="stats">
+          <div class="stat"><div class="stat__value">{{ stats.clients }}</div><div class="stat__label">клиентов</div></div>
+          <div class="stat"><div class="stat__value">{{ stats.visits_7d }}</div><div class="stat__label">визитов за 7 дней</div></div>
+          <div class="stat"><div class="stat__value">{{ stats.visits_30d }}</div><div class="stat__label">визитов за 30 дней</div></div>
+          <div class="stat"><div class="stat__value">{{ stats.redemptions_30d }}</div><div class="stat__label">наград выдано за 30 дней</div></div>
+          <div class="stat"><div class="stat__value">{{ points(stats.points_outstanding) }}</div><div class="stat__label">на картах клиентов</div></div>
+        </section>
+
+        <section v-else class="page">
+          <div class="card sub">
+            <div class="sub__status">{{ statusLabel }}</div>
+            <div v-if="sub.trial_ends_at" class="sub__row"><span>Триал до</span><span>{{ formatDate(sub.trial_ends_at) }}</span></div>
+            <div v-if="sub.paid_until" class="sub__row"><span>Оплачено до</span><span>{{ formatDate(sub.paid_until) }}</span></div>
+            <div class="sub__row"><span>Тариф</span><span>{{ sub.price_rub }} ₽ в месяц</span></div>
+            <a class="btn" :href="sub.pay_url" @click.prevent="pay">Оплатить</a>
+          </div>
+          <p class="hint">Оплата и продление подписки проходят в мастер-боте Bonusly.</p>
+        </section>
+      </template>
+    </main>
+
+    <div v-if="toast" class="toast">{{ toast }}</div>
+  </div>
+
+  <div id="boot-error" class="boot-error"></div>
+
+  <script src="/app/vendor/telegram-web-app.js"></script>
+  <script src="/app/vendor/vue.global.prod.js"></script>
+  <script src="/app/assets/api.js"></script>
+  <script>
+    (function () {
+      if (!window.Vue) {
+        document.getElementById('boot-error').textContent = 'Интерфейс не загрузился: выполните `make vendor` и пересоберите приложение.';
+        return;
+      }
+      var B = window.Bonusly;
+      var tg = B.tg;
+
+      Vue.createApp({
+        data: function () {
+          return {
+            me: { tenant: { title: '', username: '' }, role: '' },
+            fatal: '',
+            busy: false,
+            tab: 'catalog',
+            tabs: [
+              { id: 'catalog', title: 'Каталог' },
+              { id: 'staff', title: 'Сотрудники' },
+              { id: 'stats', title: 'Статистика' },
+              { id: 'subscription', title: 'Подписка' },
+            ],
+            rewards: [],
+            draft: { title: '', cost: null },
+            editing: null,
+            edit: { title: '', cost: null },
+            members: [],
+            invite: '',
+            stats: {},
+            sub: {},
+            toast: '',
+            toastTimer: null,
+          };
+        },
+        computed: {
+          statusLabel: function () {
+            var s = this.sub.status;
+            if (s === 'active') return 'Подписка активна';
+            if (s === 'suspended') return 'Бот приостановлен — оплатите подписку';
+            if (s === 'trial') return 'Пробный период';
+            return s || '';
+          },
+        },
+        mounted: function () {
+          if (tg) { tg.ready(); tg.expand(); }
+          this.boot();
+        },
+        methods: {
+          points: B.points,
+          formatDate: B.formatDate,
+
+          boot: async function () {
+            try {
+              this.me = await B.get('/me');
+            } catch (e) {
+              this.fatal = B.describe(e);
+              return;
+            }
+            await Promise.all([this.loadRewards(), this.loadMembers(), this.loadStats(), this.loadSubscription()]);
+          },
+          fail: function (e) {
+            if (e && e.status === 401) { this.fatal = B.describe(e); return; }
+            this.say(B.describe(e), 'error');
+          },
+          say: function (text, haptic) {
+            this.toast = text;
+            clearTimeout(this.toastTimer);
+            this.toastTimer = setTimeout(this.closeToast, 2600);
+            B.haptic(haptic || 'success');
+          },
+          closeToast: function () { this.toast = ''; },
+
+          loadRewards: function () { return B.get('/rewards').then((r) => { this.rewards = r; }, this.fail); },
+          loadMembers: function () { return B.get('/members').then((r) => { this.members = r; }, this.fail); },
+          loadStats: function () { return B.get('/stats').then((r) => { this.stats = r; }, this.fail); },
+          loadSubscription: function () { return B.get('/subscription').then((r) => { this.sub = r; }, this.fail); },
+
+          addReward: async function () {
+            this.busy = true;
+            try {
+              await B.post('/rewards', { title: this.draft.title, cost_points: this.draft.cost });
+              this.draft = { title: '', cost: null };
+              await this.loadRewards();
+              this.say('Награда добавлена');
+            } catch (e) { this.fail(e); } finally { this.busy = false; }
+          },
+          startEdit: function (r) {
+            this.editing = r.id;
+            this.edit = { title: r.title, cost: r.cost_points };
+          },
+          saveEdit: async function (r) {
+            this.busy = true;
+            try {
+              await B.patch('/rewards/' + r.id, { title: this.edit.title, cost_points: this.edit.cost });
+              this.editing = null;
+              await this.loadRewards();
+              this.say('Сохранено');
+            } catch (e) { this.fail(e); } finally { this.busy = false; }
+          },
+          toggleReward: async function (r) {
+            try {
+              await B.patch('/rewards/' + r.id, { active: !r.active });
+              await this.loadRewards();
+            } catch (e) { this.fail(e); }
+          },
+          removeReward: function (r) {
+            if (!confirm('Удалить награду «' + r.title + '»? Уже купленные клиентами награды останутся у них.')) return;
+            return B.del('/rewards/' + r.id).then(this.loadRewards, this.fail);
+          },
+          uploadPhoto: async function (r, event) {
+            var file = event.target.files && event.target.files[0];
+            event.target.value = '';
+            if (!file) return;
+            this.busy = true;
+            try {
+              var blob = await B.compressImage(file);
+              var form = new FormData();
+              form.append('photo', blob, 'photo.jpg');
+              await B.upload('/rewards/' + r.id + '/photo', form);
+              await this.loadRewards();
+              this.say('Фото сохранено');
+            } catch (e) { this.fail(e); } finally { this.busy = false; }
+          },
+
+          addMember: async function () {
+            this.busy = true;
+            try {
+              await B.post('/members', { code: this.invite });
+              this.invite = '';
+              await this.loadMembers();
+              this.say('Сотрудник добавлен');
+            } catch (e) { this.fail(e); } finally { this.busy = false; }
+          },
+          removeMember: function (m) {
+            if (!confirm('Удалить сотрудника?')) return;
+            return B.del('/members/' + m.id).then(this.loadMembers, this.fail);
+          },
+
+          pay: function () {
+            if (tg && tg.openTelegramLink) tg.openTelegramLink(this.sub.pay_url);
+            else location.href = this.sub.pay_url;
+          },
+        },
+      }).mount('#app');
+    })();
+  </script>
+</body>
+</html>
