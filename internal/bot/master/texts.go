@@ -116,9 +116,22 @@ const maxOwnerRows = 8
 // msk is the timezone of the master bot's audience, used for date labels.
 var msk = time.FixedZone("MSK", 3*60*60)
 
-func consentKB() *tele.ReplyMarkup {
+// OfferVersion changes whenever the offer or the privacy policy change;
+// it is stored with every consent.
+const OfferVersion = "2026-12"
+
+// consentKB is the consent screen: the accept button, and the documents
+// under it when their base URL is configured.
+func consentKB(legalBase string) *tele.ReplyMarkup {
 	kb := &tele.ReplyMarkup{}
-	kb.Inline(kb.Row(btnConsent))
+	rows := []tele.Row{kb.Row(btnConsent)}
+	if legalBase != "" {
+		rows = append(rows, kb.Row(
+			tele.Btn{Text: "Оферта", URL: legalBase + "/legal/offer"},
+			tele.Btn{Text: "Политика конфиденциальности", URL: legalBase + "/legal/privacy"},
+		))
+	}
+	kb.Inline(rows...)
 	return kb
 }
 

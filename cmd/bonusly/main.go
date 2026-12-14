@@ -158,6 +158,7 @@ func run() error {
 		Billing:         scheduler,
 		PaymentDetails:  cfg.PaymentDetails,
 		PlatformAdminID: cfg.PlatformAdminTgID,
+		LegalBaseURL:    cfg.WebhookBaseURL,
 		Logger:          logger,
 	})
 	if err != nil {

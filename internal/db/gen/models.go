@@ -54,6 +54,12 @@ type OnboardingState struct {
 	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
 }
 
+type OwnerConsent struct {
+	TgID         int64              `json:"tg_id"`
+	AcceptedAt   pgtype.Timestamptz `json:"accepted_at"`
+	OfferVersion string             `json:"offer_version"`
+}
+
 type PointEvent struct {
 	ID        int64              `json:"id"`
 	TenantID  int64              `json:"tenant_id"`

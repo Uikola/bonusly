@@ -41,6 +41,8 @@ type Deps struct {
 	PaymentDetails string
 	// PlatformAdminID is the Telegram id allowed to run operator commands.
 	PlatformAdminID int64
+	// LegalBaseURL is the public base URL of the offer and privacy pages.
+	LegalBaseURL string
 	// Logger receives handler and lifecycle logs.
 	Logger *slog.Logger
 }
@@ -57,6 +59,7 @@ type Service struct {
 
 	paymentDetails  string
 	platformAdminID int64
+	legalBase       string
 	logger          *slog.Logger
 }
 
@@ -84,6 +87,7 @@ func New(d Deps) (*Service, error) {
 		billing:         d.Billing,
 		paymentDetails:  d.PaymentDetails,
 		platformAdminID: d.PlatformAdminID,
+		legalBase:       d.LegalBaseURL,
 		logger:          d.Logger,
 	}
 
@@ -142,7 +146,7 @@ func (s *Service) onStart(c tele.Context) error {
 		if err := s.saveState(ctx, uid, State{Step: StepConsent}); err != nil {
 			return err
 		}
-		return c.Send(textOffer, consentKB())
+		return c.Send(textOffer, consentKB(s.legalBase))
 	}
 	return s.prompt(c, *state)
 }
@@ -170,7 +174,7 @@ func (s *Service) onNewBot(c tele.Context) error {
 	if err := s.saveState(ctx, uid, State{Step: StepConsent}); err != nil {
 		return err
 	}
-	return c.Send(textOffer, consentKB())
+	return c.Send(textOffer, consentKB(s.legalBase))
 }
 
 func (s *Service) onCancel(c tele.Context) error {
@@ -198,6 +202,11 @@ func (s *Service) onConsent(c tele.Context) error {
 		return c.Respond()
 	}
 
+	if err := s.q.UpsertOwnerConsent(ctx, gen.UpsertOwnerConsentParams{TgID: uid, OfferVersion: OfferVersion}); err != nil {
+		s.logger.Error("record consent", "err", err)
+		return c.Send(textGenericError)
+	}
+
 	state.Step = StepAwaitToken
 	if err := s.saveState(ctx, uid, *state); err != nil {
 		return err
@@ -223,7 +232,7 @@ func (s *Service) onText(c tele.Context) error {
 
 	switch state.Step {
 	case StepConsent:
-		return c.Send(textOfferReminder, consentKB())
+		return c.Send(textOfferReminder, consentKB(s.legalBase))
 	case StepAwaitToken:
 		return s.handleToken(ctx, c, uid, *state)
 	case StepAwaitTitle:
@@ -344,7 +353,7 @@ func (s *Service) attach(ctx context.Context, tenantID int64) error {
 func (s *Service) prompt(c tele.Context, state State) error {
 	switch state.Step {
 	case StepConsent:
-		return c.Send(textOfferReminder, consentKB())
+		return c.Send(textOfferReminder, consentKB(s.legalBase))
 	case StepAwaitToken:
 		return c.Send(textTokenIntro, botfatherKB())
 	case StepAwaitTitle:
