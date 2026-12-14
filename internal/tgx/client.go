@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 )
@@ -160,8 +161,8 @@ func (c *Client) call(ctx context.Context, token, method string, params, out any
 		}
 	}
 
-	url := fmt.Sprintf("%s/bot%s/%s", c.base, token, method)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	endpoint := fmt.Sprintf("%s/bot%s/%s", c.base, token, method)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("build request: %w", err)
 	}
@@ -169,6 +170,12 @@ func (c *Client) call(ctx context.Context, token, method string, params, out any
 
 	resp, err := c.http.Do(req)
 	if err != nil {
+		// *url.Error embeds the request URL, which carries the bot token:
+		// keep only the underlying failure.
+		var uerr *url.Error
+		if errors.As(err, &uerr) {
+			err = uerr.Err
+		}
 		return fmt.Errorf("do request: %w", err)
 	}
 	defer resp.Body.Close()

@@ -174,6 +174,26 @@ func (s *Service) UpdateTitle(ctx context.Context, tenantID int64, title string)
 	return nil
 }
 
+// Delete removes a tenant together with everything that belongs to it
+// (members, clients, rewards, …) and takes down its webhook. It is the
+// compensation when a freshly created bot cannot be started, and the
+// owner's way out; the row always goes, even if Telegram is unreachable.
+func (s *Service) Delete(ctx context.Context, tenantID int64) error {
+	tenant, err := s.poolQueries().GetTenant(ctx, tenantID)
+	if err != nil {
+		return fmt.Errorf("get tenant: %w", err)
+	}
+	if plain, err := s.cipher.Decrypt(tenant.TokenEncrypted); err != nil {
+		s.logger.Warn("decrypt token before delete", "tenant_id", tenantID, "err", err)
+	} else if err := s.tg.DeleteWebhook(ctx, string(plain)); err != nil {
+		s.logger.Warn("delete webhook before delete", "tenant_id", tenantID, "err", err)
+	}
+	if err := s.poolQueries().DeleteTenant(ctx, tenantID); err != nil {
+		return fmt.Errorf("delete tenant: %w", err)
+	}
+	return nil
+}
+
 func (s *Service) poolQueries() *gen.Queries {
 	return gen.New(s.pool)
 }

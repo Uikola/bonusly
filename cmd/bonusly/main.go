@@ -17,11 +17,13 @@ import (
 	"time"
 
 	"github.com/Uikola/bonusly/internal/bot"
+	"github.com/Uikola/bonusly/internal/bot/child"
 	"github.com/Uikola/bonusly/internal/bot/master"
 	"github.com/Uikola/bonusly/internal/config"
 	"github.com/Uikola/bonusly/internal/db"
 	"github.com/Uikola/bonusly/internal/db/gen"
 	"github.com/Uikola/bonusly/internal/logging"
+	"github.com/Uikola/bonusly/internal/loyalty"
 	"github.com/Uikola/bonusly/internal/server"
 	"github.com/Uikola/bonusly/internal/tenants"
 	"github.com/Uikola/bonusly/internal/tgx"
@@ -103,19 +105,45 @@ func run() error {
 		Logger:      logger,
 	})
 
+	queries := gen.New(pool)
+	loyaltySvc := loyalty.NewService(pool)
+
+	registry := bot.NewRegistry(logger, key)
+	manager := bot.NewManager(bot.ManagerDeps{
+		Registry: registry,
+		Cipher:   cipher,
+		Logger:   logger,
+		Factory: func(rt bot.Runtime) (bot.Processor, error) {
+			return child.New(child.Deps{
+				TenantID: rt.Tenant.ID,
+				Token:    rt.Token,
+				Client:   hc,
+				Loyalty:  loyaltySvc,
+				Store:    queries,
+				Logger:   logger,
+			})
+		},
+	}, queries)
+
 	masterSvc, err := master.New(master.Deps{
-		Client:  hc,
-		Token:   cfg.MasterBotToken,
-		Queries: gen.New(pool),
-		Tenants: tenantsSvc,
-		Logger:  logger,
+		Client:      hc,
+		Token:       cfg.MasterBotToken,
+		Queries:     queries,
+		Tenants:     tenantsSvc,
+		AttachChild: manager.Attach,
+		Logger:      logger,
 	})
 	if err != nil {
 		return fmt.Errorf("create master bot: %w", err)
 	}
 
-	registry := bot.NewRegistry(logger, key)
 	registry.Register(cfg.MasterBotToken, masterSvc)
+
+	loaded, err := manager.Load(ctx)
+	if err != nil {
+		return fmt.Errorf("load child bots: %w", err)
+	}
+	logger.Info("child bots loaded", "count", loaded)
 
 	bootstrapCtx, cancelBootstrap := context.WithTimeout(ctx, 30*time.Second)
 	defer cancelBootstrap()

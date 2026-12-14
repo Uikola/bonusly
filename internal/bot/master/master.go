@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	tele "gopkg.in/telebot.v3"
 
+	"github.com/Uikola/bonusly/internal/bot"
 	"github.com/Uikola/bonusly/internal/db/gen"
 	"github.com/Uikola/bonusly/internal/tenants"
 	"github.com/Uikola/bonusly/internal/tgx"
@@ -32,6 +33,8 @@ type Deps struct {
 	Queries *gen.Queries
 	// Tenants provisions child tenants.
 	Tenants *tenants.Service
+	// AttachChild starts the child bot of a freshly created tenant.
+	AttachChild func(ctx context.Context, tenantID int64) error
 	// Logger receives handler and lifecycle logs.
 	Logger *slog.Logger
 }
@@ -39,10 +42,11 @@ type Deps struct {
 // Service owns the master bot and its onboarding flow.
 // It satisfies bot.Processor.
 type Service struct {
-	bot     *tele.Bot
-	q       *gen.Queries
-	tenants *tenants.Service
-	logger  *slog.Logger
+	bot         *tele.Bot
+	q           *gen.Queries
+	tenants     *tenants.Service
+	attachChild func(ctx context.Context, tenantID int64) error
+	logger      *slog.Logger
 }
 
 // New builds the master bot and registers its handlers.
@@ -51,14 +55,14 @@ func New(d Deps) (*Service, error) {
 		Token:  d.Token,
 		Client: d.Client,
 		OnError: func(err error, c tele.Context) {
-			d.Logger.Error("master handler error", "err", err)
+			d.Logger.Error("master handler error", "err", bot.Redact(err, d.Token))
 		},
 	})
 	if err != nil {
-		return nil, fmt.Errorf("create master bot: %w", err)
+		return nil, bot.Redact(fmt.Errorf("create master bot: %w", err), d.Token)
 	}
 
-	s := &Service{bot: b, q: d.Queries, tenants: d.Tenants, logger: d.Logger}
+	s := &Service{bot: b, q: d.Queries, tenants: d.Tenants, attachChild: d.AttachChild, logger: d.Logger}
 
 	b.Handle("/start", s.onStart)
 	b.Handle("/cancel", s.onCancel)
@@ -215,6 +219,14 @@ func (s *Service) handleToken(ctx context.Context, c tele.Context, uid int64, st
 		return c.Send(textTokenFailed)
 	}
 
+	if err := s.attach(ctx, tenant.ID); err != nil {
+		s.logger.Error("attach child bot", "tenant_id", tenant.ID, "err", err)
+		if derr := s.tenants.Delete(ctx, tenant.ID); derr != nil {
+			s.logger.Error("roll back tenant", "tenant_id", tenant.ID, "err", derr)
+		}
+		return c.Send(textTokenFailed)
+	}
+
 	state.TenantID = tenant.ID
 	state.Username = tenant.Username
 	state.Step = StepAwaitTitle
@@ -279,6 +291,16 @@ func (s *Service) handleReward(ctx context.Context, c tele.Context, uid int64, s
 		return c.Send(fmt.Sprintf(textRewardAcceptedLast, state.Collected, maxRewards))
 	}
 	return c.Send(fmt.Sprintf(textRewardAccepted, state.Collected, maxRewards))
+}
+
+// attach starts the child bot of a new tenant. When the wiring provides
+// no attacher (tools and tests) the tenant stays registered for webhooks
+// and is picked up at the next start.
+func (s *Service) attach(ctx context.Context, tenantID int64) error {
+	if s.attachChild == nil {
+		return nil
+	}
+	return s.attachChild(ctx, tenantID)
 }
 
 // prompt repeats the instruction for the step the chat is stuck in.
