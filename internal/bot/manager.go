@@ -81,15 +81,13 @@ func (m *Manager) Loaded() bool {
 }
 
 // Attach builds the child bot of a tenant and registers it for webhooks.
+// The caller decides whether a tenant should run: Load only loads running
+// tenants, billing attaches a tenant it has just reactivated.
 func (m *Manager) Attach(ctx context.Context, tenantID int64) error {
 	tenant, err := m.store.GetTenant(ctx, tenantID)
 	if err != nil {
 		return fmt.Errorf("get tenant: %w", err)
 	}
-	if tenant.Status == "suspended" {
-		return fmt.Errorf("tenant %d is suspended", tenantID)
-	}
-
 	token, err := m.token(tenant)
 	if err != nil {
 		return err

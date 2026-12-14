@@ -185,13 +185,18 @@ func TestManagerAttachDetach(t *testing.T) {
 	}
 }
 
-func TestManagerAttachSuspended(t *testing.T) {
+func TestManagerAttachAnyStatus(t *testing.T) {
+	// Load skips suspended tenants; Attach itself does not judge the status,
+	// because billing attaches a tenant it has just reactivated.
 	tenants := encrypted(t, "111:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
 	setStatus(tenants, 1, "suspended")
-	m, _, _ := newTestManager(t, tenants)
+	m, reg, _ := newTestManager(t, tenants)
 
-	if err := m.Attach(context.Background(), 1); err == nil {
-		t.Fatal("Attach() of a suspended tenant must fail")
+	if err := m.Attach(context.Background(), 1); err != nil {
+		t.Fatalf("Attach() error = %v", err)
+	}
+	if reg.Len() != 1 {
+		t.Fatalf("registry = %d, want 1", reg.Len())
 	}
 }
 

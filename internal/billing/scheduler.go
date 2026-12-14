@@ -4,6 +4,7 @@ package billing
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -78,7 +79,7 @@ func New(d Deps) *Scheduler {
 // Run performs a pass immediately, then every Interval until ctx ends.
 func (s *Scheduler) Run(ctx context.Context) error {
 	if _, err := s.Pass(ctx, time.Now()); err != nil {
-		s.deps.Logger.Error("billing pass", "err", err)
+		s.logPassError(err)
 	}
 	t := time.NewTicker(s.deps.Interval)
 	defer t.Stop()
@@ -88,10 +89,18 @@ func (s *Scheduler) Run(ctx context.Context) error {
 			return nil
 		case <-t.C:
 			if _, err := s.Pass(ctx, time.Now()); err != nil {
-				s.deps.Logger.Error("billing pass", "err", err)
+				s.logPassError(err)
 			}
 		}
 	}
+}
+
+// logPassError reports a failed pass; one cut short by shutdown is fine.
+func (s *Scheduler) logPassError(err error) {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return
+	}
+	s.deps.Logger.Error("billing pass", "err", err)
 }
 
 // Pass suspends every tenant whose paid period is over and reminds the
