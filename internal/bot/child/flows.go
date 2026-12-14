@@ -282,7 +282,7 @@ func (s *Service) join(ctx context.Context, u user) (reply, error) {
 	} else if isStaff {
 		return reply{Text: textAlreadyStaff}, nil
 	}
-	invite, err := s.deps.Loyalty.CreateInvite(ctx, s.deps.TenantID, u.ID)
+	invite, err := s.deps.Loyalty.CreateInvite(ctx, s.deps.TenantID, u.ID, u.Username)
 	if err != nil {
 		return reply{}, fmt.Errorf("create invite: %w", err)
 	}

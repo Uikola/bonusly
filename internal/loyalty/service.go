@@ -135,6 +135,69 @@ func (s *Service) Reward(ctx context.Context, tenantID, rewardID int64) (gen.Rew
 	return reward, nil
 }
 
+// CreateReward adds a reward to the owner's catalog.
+func (s *Service) CreateReward(ctx context.Context, tenantID int64, title string, cost int32) (gen.Reward, error) {
+	reward, err := s.q.CreateReward(ctx, gen.CreateRewardParams{TenantID: tenantID, Title: title, CostPoints: cost})
+	if err != nil {
+		return gen.Reward{}, fmt.Errorf("create reward: %w", err)
+	}
+	return reward, nil
+}
+
+// AllRewards lists the catalog as the owner sees it: active first, including
+// retired rewards.
+func (s *Service) AllRewards(ctx context.Context, tenantID int64) ([]gen.Reward, error) {
+	rewards, err := s.q.ListRewards(ctx, tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("list rewards: %w", err)
+	}
+	return rewards, nil
+}
+
+// RewardInput is a partial update of a reward; nil fields are left as is.
+type RewardInput struct {
+	Title      *string
+	CostPoints *int32
+	Active     *bool
+}
+
+// UpdateReward applies a partial update and returns the reward.
+func (s *Service) UpdateReward(ctx context.Context, tenantID, rewardID int64, in RewardInput) (gen.Reward, error) {
+	reward, err := s.Reward(ctx, tenantID, rewardID)
+	if err != nil {
+		return gen.Reward{}, err
+	}
+	if in.Title != nil {
+		reward.Title = *in.Title
+	}
+	if in.CostPoints != nil {
+		reward.CostPoints = *in.CostPoints
+	}
+	if in.Active != nil {
+		reward.Active = *in.Active
+	}
+	reward, err = s.q.UpdateReward(ctx, gen.UpdateRewardParams{
+		TenantID:   tenantID,
+		Title:      reward.Title,
+		CostPoints: reward.CostPoints,
+		Active:     reward.Active,
+		ID:         rewardID,
+	})
+	if err != nil {
+		return gen.Reward{}, fmt.Errorf("update reward: %w", err)
+	}
+	return reward, nil
+}
+
+// SetRewardPhoto points a reward at its uploaded photo; nil removes it.
+func (s *Service) SetRewardPhoto(ctx context.Context, tenantID, rewardID int64, photoPath *string) (gen.Reward, error) {
+	reward, err := s.q.SetRewardPhoto(ctx, gen.SetRewardPhotoParams{TenantID: tenantID, PhotoPath: photoPath, ID: rewardID})
+	if err != nil {
+		return gen.Reward{}, notFound(err, ErrRewardUnavailable, "set reward photo")
+	}
+	return reward, nil
+}
+
 // AccrueParams describes a +1 accrual.
 type AccrueParams struct {
 	TenantID int64
@@ -363,8 +426,9 @@ type Invite struct {
 }
 
 // CreateInvite issues a fresh six-digit invite for a Telegram user,
-// replacing any previous invite of the same user.
-func (s *Service) CreateInvite(ctx context.Context, tenantID, tgID int64) (Invite, error) {
+// replacing any previous invite of the same user. The username travels
+// with the invite so the owner sees who is asking to join.
+func (s *Service) CreateInvite(ctx context.Context, tenantID, tgID int64, username string) (Invite, error) {
 	code, err := newInviteCode()
 	if err != nil {
 		return Invite{}, err
@@ -373,6 +437,7 @@ func (s *Service) CreateInvite(ctx context.Context, tenantID, tgID int64) (Invit
 	if _, err := s.q.UpsertMemberInvite(ctx, gen.UpsertMemberInviteParams{
 		TenantID:  tenantID,
 		TgID:      tgID,
+		Username:  nullString(username),
 		Code:      code,
 		ExpiresAt: ts(expires),
 	}); err != nil {
@@ -403,7 +468,12 @@ func (s *Service) ApproveInvite(ctx context.Context, tenantID int64, code string
 		switch {
 		case err == nil:
 		case errors.Is(err, pgx.ErrNoRows):
-			if err := q.CreateMember(ctx, gen.CreateMemberParams{TenantID: tenantID, TgID: invite.TgID, Role: RoleAdmin}); err != nil {
+			if err := q.CreateMember(ctx, gen.CreateMemberParams{
+				TenantID: tenantID,
+				TgID:     invite.TgID,
+				Role:     RoleAdmin,
+				Username: invite.Username,
+			}); err != nil {
 				return fmt.Errorf("create admin member: %w", err)
 			}
 			if member, err = q.GetMember(ctx, gen.GetMemberParams{TenantID: tenantID, TgID: invite.TgID}); err != nil {
@@ -502,6 +572,13 @@ func ts(t time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: t, Val
 
 func nullInt64(v int64) *int64 {
 	if v == 0 {
+		return nil
+	}
+	return &v
+}
+
+func nullString(v string) *string {
+	if v == "" {
 		return nil
 	}
 	return &v

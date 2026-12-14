@@ -241,7 +241,11 @@ func (s *Service) handleToken(ctx context.Context, c tele.Context, uid int64, st
 		return c.Send(textTokenInvalid)
 	}
 
-	tenant, err := s.tenants.Create(ctx, tenants.CreateParams{Token: token, OwnerID: uid})
+	tenant, err := s.tenants.Create(ctx, tenants.CreateParams{
+		Token:         token,
+		OwnerID:       uid,
+		OwnerUsername: c.Sender().Username,
+	})
 	switch {
 	case errors.Is(err, tenants.ErrMasterToken):
 		return c.Send(textTokenMaster)

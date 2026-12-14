@@ -339,13 +339,16 @@ func TestRedeem(t *testing.T) {
 func TestInvites(t *testing.T) {
 	f := setup(t)
 
-	inv, err := f.svc.CreateInvite(ctx, f.tenant.ID, 300)
+	inv, err := f.svc.CreateInvite(ctx, f.tenant.ID, 300, "user_300")
 	if err != nil || len(inv.Code) != 6 || time.Until(inv.ExpiresAt) > inviteTTL {
 		t.Fatalf("invite = %+v (err %v)", inv, err)
 	}
 	m, err := f.svc.ApproveInvite(ctx, f.tenant.ID, inv.Code)
 	if err != nil || m.Role != RoleAdmin || m.TgID != 300 {
 		t.Fatalf("approved member = %+v (err %v)", m, err)
+	}
+	if m.Username == nil || *m.Username != "user_300" {
+		t.Fatalf("approved member username = %v, want the invite's username", m.Username)
 	}
 	if _, err := f.svc.ApproveInvite(ctx, f.tenant.ID, inv.Code); !errors.Is(err, ErrInviteInvalid) {
 		t.Fatalf("reused invite error = %v, want ErrInviteInvalid", err)
@@ -354,14 +357,14 @@ func TestInvites(t *testing.T) {
 		t.Fatalf("unknown invite error = %v, want ErrInviteInvalid", err)
 	}
 
-	expired, _ := f.svc.CreateInvite(ctx, f.tenant.ID, 301)
+	expired, _ := f.svc.CreateInvite(ctx, f.tenant.ID, 301, "user_301")
 	f.exec(`UPDATE member_invites SET expires_at = now() - interval '1 minute' WHERE code = $1`, expired.Code)
 	if _, err := f.svc.ApproveInvite(ctx, f.tenant.ID, expired.Code); !errors.Is(err, ErrInviteInvalid) {
 		t.Fatalf("expired invite error = %v, want ErrInviteInvalid", err)
 	}
 
 	// Re-issuing replaces the expired code and the user becomes staff.
-	fresh, _ := f.svc.CreateInvite(ctx, f.tenant.ID, 301)
+	fresh, _ := f.svc.CreateInvite(ctx, f.tenant.ID, 301, "user_301")
 	if fresh.Code == expired.Code {
 		t.Fatal("re-issued invite kept the old code")
 	}
@@ -370,7 +373,7 @@ func TestInvites(t *testing.T) {
 	}
 
 	// The owner keeps the owner role when invited again.
-	ownerInvite, _ := f.svc.CreateInvite(ctx, f.tenant.ID, f.owner.TgID)
+	ownerInvite, _ := f.svc.CreateInvite(ctx, f.tenant.ID, f.owner.TgID, "owner")
 	m, err = f.svc.ApproveInvite(ctx, f.tenant.ID, ownerInvite.Code)
 	if err != nil || m.Role != RoleOwner || m.ID != f.owner.ID {
 		t.Fatalf("re-invited owner = %+v (err %v)", m, err)

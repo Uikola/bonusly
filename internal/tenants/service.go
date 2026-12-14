@@ -86,6 +86,8 @@ type CreateParams struct {
 	Token string
 	// OwnerID is the Telegram id of the connecting owner.
 	OwnerID int64
+	// OwnerUsername is the owner's Telegram username, for staff listings.
+	OwnerUsername string
 }
 
 // Create validates the token, provisions the webhook and stores the tenant
@@ -147,6 +149,7 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (gen.Tenant, error
 			TenantID: t.ID,
 			TgID:     p.OwnerID,
 			Role:     "owner",
+			Username: optionalString(p.OwnerUsername),
 		}); err != nil {
 			return fmt.Errorf("create owner member: %w", err)
 		}
@@ -196,4 +199,12 @@ func (s *Service) Delete(ctx context.Context, tenantID int64) error {
 
 func (s *Service) poolQueries() *gen.Queries {
 	return gen.New(s.pool)
+}
+
+// optionalString maps "" to a NULL text column.
+func optionalString(v string) *string {
+	if v == "" {
+		return nil
+	}
+	return &v
 }

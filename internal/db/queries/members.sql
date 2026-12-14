@@ -1,6 +1,6 @@
 -- name: CreateMember :exec
-INSERT INTO members (tenant_id, tg_id, role)
-VALUES ($1, $2, $3);
+INSERT INTO members (tenant_id, tg_id, role, username)
+VALUES ($1, $2, $3, $4);
 
 -- name: GetMember :one
 SELECT *

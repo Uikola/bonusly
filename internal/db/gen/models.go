@@ -33,6 +33,7 @@ type Member struct {
 	TgID      int64              `json:"tg_id"`
 	Role      string             `json:"role"`
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
+	Username  *string            `json:"username"`
 }
 
 type MemberInvite struct {
@@ -43,6 +44,7 @@ type MemberInvite struct {
 	ExpiresAt pgtype.Timestamptz `json:"expires_at"`
 	UsedAt    pgtype.Timestamptz `json:"used_at"`
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
+	Username  *string            `json:"username"`
 }
 
 type OnboardingState struct {

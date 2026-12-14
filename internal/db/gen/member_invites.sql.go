@@ -12,7 +12,7 @@ import (
 )
 
 const lockMemberInvite = `-- name: LockMemberInvite :one
-SELECT id, tenant_id, tg_id, code, expires_at, used_at, created_at
+SELECT id, tenant_id, tg_id, code, expires_at, used_at, created_at, username
 FROM member_invites
 WHERE tenant_id = $1 AND code = $2
 FOR UPDATE
@@ -34,6 +34,7 @@ func (q *Queries) LockMemberInvite(ctx context.Context, arg LockMemberInvitePara
 		&i.ExpiresAt,
 		&i.UsedAt,
 		&i.CreatedAt,
+		&i.Username,
 	)
 	return i, err
 }
@@ -50,18 +51,20 @@ func (q *Queries) MarkMemberInviteUsed(ctx context.Context, id int64) error {
 }
 
 const upsertMemberInvite = `-- name: UpsertMemberInvite :one
-INSERT INTO member_invites (tenant_id, tg_id, code, expires_at)
-VALUES ($1, $2, $3, $4)
+INSERT INTO member_invites (tenant_id, tg_id, username, code, expires_at)
+VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT (tenant_id, tg_id) DO UPDATE
 SET code       = EXCLUDED.code,
+    username   = EXCLUDED.username,
     expires_at = EXCLUDED.expires_at,
     used_at    = NULL
-RETURNING id, tenant_id, tg_id, code, expires_at, used_at, created_at
+RETURNING id, tenant_id, tg_id, code, expires_at, used_at, created_at, username
 `
 
 type UpsertMemberInviteParams struct {
 	TenantID  int64              `json:"tenant_id"`
 	TgID      int64              `json:"tg_id"`
+	Username  *string            `json:"username"`
 	Code      string             `json:"code"`
 	ExpiresAt pgtype.Timestamptz `json:"expires_at"`
 }
@@ -70,6 +73,7 @@ func (q *Queries) UpsertMemberInvite(ctx context.Context, arg UpsertMemberInvite
 	row := q.db.QueryRow(ctx, upsertMemberInvite,
 		arg.TenantID,
 		arg.TgID,
+		arg.Username,
 		arg.Code,
 		arg.ExpiresAt,
 	)
@@ -82,6 +86,7 @@ func (q *Queries) UpsertMemberInvite(ctx context.Context, arg UpsertMemberInvite
 		&i.ExpiresAt,
 		&i.UsedAt,
 		&i.CreatedAt,
+		&i.Username,
 	)
 	return i, err
 }

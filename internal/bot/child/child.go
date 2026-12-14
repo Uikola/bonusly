@@ -37,7 +37,7 @@ type Loyalty interface {
 	Redemptions(ctx context.Context, tenantID, clientID int64) ([]loyalty.Redemption, error)
 	History(ctx context.Context, tenantID, clientID int64, limit int32) ([]gen.PointEvent, error)
 	Scan(ctx context.Context, tenantID int64, code string, memberID int64, source string) (loyalty.ScanResult, error)
-	CreateInvite(ctx context.Context, tenantID, tgID int64) (loyalty.Invite, error)
+	CreateInvite(ctx context.Context, tenantID, tgID int64, username string) (loyalty.Invite, error)
 }
 
 // Store reads tenant rows; *gen.Queries satisfies it.

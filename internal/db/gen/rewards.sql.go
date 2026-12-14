@@ -96,3 +96,104 @@ func (q *Queries) ListActiveRewards(ctx context.Context, tenantID int64) ([]Rewa
 	}
 	return items, nil
 }
+
+const listRewards = `-- name: ListRewards :many
+SELECT id, tenant_id, title, cost_points, photo_path, active, created_at
+FROM rewards
+WHERE tenant_id = $1
+ORDER BY active DESC, cost_points, id
+`
+
+func (q *Queries) ListRewards(ctx context.Context, tenantID int64) ([]Reward, error) {
+	rows, err := q.db.Query(ctx, listRewards, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Reward
+	for rows.Next() {
+		var i Reward
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.Title,
+			&i.CostPoints,
+			&i.PhotoPath,
+			&i.Active,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const setRewardPhoto = `-- name: SetRewardPhoto :one
+UPDATE rewards
+SET photo_path = $2
+WHERE tenant_id = $1 AND id = $3
+RETURNING id, tenant_id, title, cost_points, photo_path, active, created_at
+`
+
+type SetRewardPhotoParams struct {
+	TenantID  int64   `json:"tenant_id"`
+	PhotoPath *string `json:"photo_path"`
+	ID        int64   `json:"id"`
+}
+
+func (q *Queries) SetRewardPhoto(ctx context.Context, arg SetRewardPhotoParams) (Reward, error) {
+	row := q.db.QueryRow(ctx, setRewardPhoto, arg.TenantID, arg.PhotoPath, arg.ID)
+	var i Reward
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.Title,
+		&i.CostPoints,
+		&i.PhotoPath,
+		&i.Active,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const updateReward = `-- name: UpdateReward :one
+UPDATE rewards
+SET title       = $2,
+    cost_points = $3,
+    active      = $4
+WHERE tenant_id = $1 AND id = $5
+RETURNING id, tenant_id, title, cost_points, photo_path, active, created_at
+`
+
+type UpdateRewardParams struct {
+	TenantID   int64  `json:"tenant_id"`
+	Title      string `json:"title"`
+	CostPoints int32  `json:"cost_points"`
+	Active     bool   `json:"active"`
+	ID         int64  `json:"id"`
+}
+
+func (q *Queries) UpdateReward(ctx context.Context, arg UpdateRewardParams) (Reward, error) {
+	row := q.db.QueryRow(ctx, updateReward,
+		arg.TenantID,
+		arg.Title,
+		arg.CostPoints,
+		arg.Active,
+		arg.ID,
+	)
+	var i Reward
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.Title,
+		&i.CostPoints,
+		&i.PhotoPath,
+		&i.Active,
+		&i.CreatedAt,
+	)
+	return i, err
+}

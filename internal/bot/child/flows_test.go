@@ -43,6 +43,8 @@ type fakeLoyalty struct {
 	lastSource string
 	lastMember int64
 	invites    int
+	inviteUser int64
+	inviteName string
 }
 
 func newFakeLoyalty() *fakeLoyalty {
@@ -134,8 +136,10 @@ func (f *fakeLoyalty) Scan(_ context.Context, _ int64, code string, memberID int
 	}
 }
 
-func (f *fakeLoyalty) CreateInvite(context.Context, int64, int64) (loyalty.Invite, error) {
+func (f *fakeLoyalty) CreateInvite(_ context.Context, _ int64, tgID int64, username string) (loyalty.Invite, error) {
 	f.invites++
+	f.inviteUser = tgID
+	f.inviteName = username
 	return loyalty.Invite{Code: "482913"}, nil
 }
 
@@ -307,9 +311,9 @@ func TestJoin(t *testing.T) {
 	lo := newFakeLoyalty()
 	s := newTestService(lo)
 
-	r, err := s.join(ctx, user{ID: 3})
-	if err != nil || !strings.Contains(r.Text, "482913") || lo.invites != 1 {
-		t.Fatalf("join reply = %+v (err %v), invites = %d", r, err, lo.invites)
+	r, err := s.join(ctx, user{ID: 3, Username: "barista"})
+	if err != nil || !strings.Contains(r.Text, "482913") || lo.invites != 1 || lo.inviteName != "barista" {
+		t.Fatalf("join reply = %+v (err %v), invites = %d, username = %q", r, err, lo.invites, lo.inviteName)
 	}
 	if r, _ := s.join(ctx, user{ID: 1}); r.Text != textAlreadyStaff || lo.invites != 1 {
 		t.Fatalf("staff join reply = %q", r.Text)

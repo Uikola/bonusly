@@ -10,18 +10,24 @@ import (
 )
 
 const createMember = `-- name: CreateMember :exec
-INSERT INTO members (tenant_id, tg_id, role)
-VALUES ($1, $2, $3)
+INSERT INTO members (tenant_id, tg_id, role, username)
+VALUES ($1, $2, $3, $4)
 `
 
 type CreateMemberParams struct {
-	TenantID int64  `json:"tenant_id"`
-	TgID     int64  `json:"tg_id"`
-	Role     string `json:"role"`
+	TenantID int64   `json:"tenant_id"`
+	TgID     int64   `json:"tg_id"`
+	Role     string  `json:"role"`
+	Username *string `json:"username"`
 }
 
 func (q *Queries) CreateMember(ctx context.Context, arg CreateMemberParams) error {
-	_, err := q.db.Exec(ctx, createMember, arg.TenantID, arg.TgID, arg.Role)
+	_, err := q.db.Exec(ctx, createMember,
+		arg.TenantID,
+		arg.TgID,
+		arg.Role,
+		arg.Username,
+	)
 	return err
 }
 
@@ -44,7 +50,7 @@ func (q *Queries) DeleteMember(ctx context.Context, arg DeleteMemberParams) (int
 }
 
 const getMember = `-- name: GetMember :one
-SELECT id, tenant_id, tg_id, role, created_at
+SELECT id, tenant_id, tg_id, role, created_at, username
 FROM members
 WHERE tenant_id = $1 AND tg_id = $2
 `
@@ -63,12 +69,13 @@ func (q *Queries) GetMember(ctx context.Context, arg GetMemberParams) (Member, e
 		&i.TgID,
 		&i.Role,
 		&i.CreatedAt,
+		&i.Username,
 	)
 	return i, err
 }
 
 const getMemberByID = `-- name: GetMemberByID :one
-SELECT id, tenant_id, tg_id, role, created_at
+SELECT id, tenant_id, tg_id, role, created_at, username
 FROM members
 WHERE tenant_id = $1 AND id = $2
 `
@@ -87,12 +94,13 @@ func (q *Queries) GetMemberByID(ctx context.Context, arg GetMemberByIDParams) (M
 		&i.TgID,
 		&i.Role,
 		&i.CreatedAt,
+		&i.Username,
 	)
 	return i, err
 }
 
 const listMembers = `-- name: ListMembers :many
-SELECT id, tenant_id, tg_id, role, created_at
+SELECT id, tenant_id, tg_id, role, created_at, username
 FROM members
 WHERE tenant_id = $1
 ORDER BY created_at, id
@@ -113,6 +121,7 @@ func (q *Queries) ListMembers(ctx context.Context, tenantID int64) ([]Member, er
 			&i.TgID,
 			&i.Role,
 			&i.CreatedAt,
+			&i.Username,
 		); err != nil {
 			return nil, err
 		}
