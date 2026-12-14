@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
+	"strings"
 )
 
 // DefaultAPIBase is the public Telegram Bot API endpoint.
@@ -39,7 +42,35 @@ type User struct {
 type SetWebhookParams struct {
 	URL            string   `json:"url"`
 	AllowedUpdates []string `json:"allowed_updates,omitempty"`
-	SecretToken    string   `json:"secret_token,omitempty"`
+	// SecretToken is echoed back by Telegram in every webhook call
+	// (X-Telegram-Bot-Api-Secret-Token). A-Z, a-z, 0-9, _ and - only.
+	SecretToken string `json:"secret_token,omitempty"`
+	// DropPendingUpdates discards updates received before the webhook was set.
+	DropPendingUpdates bool `json:"drop_pending_updates,omitempty"`
+}
+
+// BotCommand is an entry of the bot's command menu (setMyCommands).
+type BotCommand struct {
+	Command     string `json:"command"`
+	Description string `json:"description"`
+}
+
+// GetUpdatesParams carries fields for getUpdates.
+// Offset 0 returns all pending updates; Offset -1 only the latest one.
+type GetUpdatesParams struct {
+	Offset  int64 `json:"offset,omitempty"`
+	Limit   int   `json:"limit,omitempty"`
+	Timeout int   `json:"timeout,omitempty"`
+}
+
+// WebhookInfo describes the current webhook state as returned by getWebhookInfo.
+type WebhookInfo struct {
+	URL                  string `json:"url"`
+	PendingUpdateCount   int    `json:"pending_update_count"`
+	IP                   string `json:"ip_address"`
+	LastErrorDate        int64  `json:"last_error_date"`
+	LastErrorMessage     string `json:"last_error_message"`
+	HasCustomCertificate bool   `json:"has_custom_certificate"`
 }
 
 // APIError is a non-ok Telegram Bot API response.
@@ -77,6 +108,47 @@ func (c *Client) SetWebhook(ctx context.Context, token string, p SetWebhookParam
 // DeleteWebhook removes the webhook for a bot.
 func (c *Client) DeleteWebhook(ctx context.Context, token string) error {
 	return c.call(ctx, token, "deleteWebhook", struct{}{}, nil)
+}
+
+// SetMyCommands replaces the bot's command menu.
+func (c *Client) SetMyCommands(ctx context.Context, token string, commands []BotCommand) error {
+	if len(commands) == 0 {
+		return nil
+	}
+	return c.call(ctx, token, "setMyCommands", map[string][]BotCommand{"commands": commands}, nil)
+}
+
+// BotID returns the numeric bot id encoded in a BotFather token:
+// the digits before the colon.
+func BotID(token string) (int64, error) {
+	id, _, ok := strings.Cut(token, ":")
+	if !ok {
+		return 0, errors.New("token has no bot id")
+	}
+	n, err := strconv.ParseInt(id, 10, 64)
+	if err != nil || n <= 0 {
+		return 0, errors.New("token has an invalid bot id")
+	}
+	return n, nil
+}
+
+// GetWebhookInfo returns the current webhook state for a bot.
+func (c *Client) GetWebhookInfo(ctx context.Context, token string) (*WebhookInfo, error) {
+	var w WebhookInfo
+	if err := c.call(ctx, token, "getWebhookInfo", struct{}{}, &w); err != nil {
+		return nil, err
+	}
+	return &w, nil
+}
+
+// GetUpdates fetches pending updates as raw JSON (long polling when
+// Timeout > 0). It fails with APIError code 409 while a webhook is set.
+func (c *Client) GetUpdates(ctx context.Context, token string, p GetUpdatesParams) ([]json.RawMessage, error) {
+	var raw []json.RawMessage
+	if err := c.call(ctx, token, "getUpdates", p, &raw); err != nil {
+		return nil, err
+	}
+	return raw, nil
 }
 
 func (c *Client) call(ctx context.Context, token, method string, params, out any) error {

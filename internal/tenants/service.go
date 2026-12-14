@@ -18,36 +18,65 @@ import (
 	"github.com/Uikola/bonusly/internal/tgx"
 )
 
-// ErrDuplicateBot is returned when a Telegram bot is already connected.
-var ErrDuplicateBot = errors.New("bot already connected")
+var (
+	// ErrDuplicateBot is returned when a Telegram bot is already connected.
+	ErrDuplicateBot = errors.New("bot already connected")
+	// ErrMasterToken is returned when the token belongs to the master bot.
+	ErrMasterToken = errors.New("token belongs to the master bot")
+)
+
+// tgAPI is the subset of the Telegram Bot API needed to provision a bot.
+// *tgx.Client satisfies it; tests substitute a fake.
+type tgAPI interface {
+	GetMe(ctx context.Context, token string) (*tgx.User, error)
+	SetWebhook(ctx context.Context, token string, p tgx.SetWebhookParams) error
+	DeleteWebhook(ctx context.Context, token string) error
+}
+
+// Deps wires the tenant service.
+type Deps struct {
+	// Pool is the application connection pool.
+	Pool *pgxpool.Pool
+	// TG provisions webhooks and validates tokens.
+	TG tgAPI
+	// Cipher encrypts child bot tokens at rest.
+	Cipher *tgx.Cipher
+	// MasterBotID is the id of the platform master bot, which must never
+	// be connected as a child.
+	MasterBotID int64
+	// SecretKey derives per-bot webhook secrets (bot.WebhookSecret).
+	SecretKey []byte
+	// WebhookBase is the public base URL of this instance.
+	WebhookBase string
+	// Trial is the child bot trial period.
+	Trial time.Duration
+	// Logger receives provisioning logs.
+	Logger *slog.Logger
+}
 
 // Service wires tenant persistence with Telegram provisioning.
 type Service struct {
-	pool   *pgxpool.Pool
-	tg     *tgx.Client
-	cipher *tgx.Cipher
-	logger *slog.Logger
-
+	pool        *pgxpool.Pool
+	tg          tgAPI
+	cipher      *tgx.Cipher
+	logger      *slog.Logger
+	masterBotID int64
+	secretKey   []byte
 	webhookBase string
 	trial       time.Duration
 }
 
 // NewService builds a tenant service.
-func NewService(
-	pool *pgxpool.Pool,
-	tg *tgx.Client,
-	cipher *tgx.Cipher,
-	webhookBase string,
-	trial time.Duration,
-	logger *slog.Logger,
-) *Service {
+func NewService(d Deps) *Service {
 	return &Service{
-		pool:        pool,
-		tg:          tg,
-		cipher:      cipher,
-		logger:      logger,
-		webhookBase: webhookBase,
-		trial:       trial,
+		pool:        d.Pool,
+		tg:          d.TG,
+		cipher:      d.Cipher,
+		logger:      d.Logger,
+		masterBotID: d.MasterBotID,
+		secretKey:   d.SecretKey,
+		webhookBase: d.WebhookBase,
+		trial:       d.Trial,
 	}
 }
 
@@ -67,6 +96,9 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (gen.Tenant, error
 	if err != nil {
 		return gen.Tenant{}, fmt.Errorf("validate token: %w", err)
 	}
+	if me.ID == s.masterBotID {
+		return gen.Tenant{}, ErrMasterToken
+	}
 
 	_, err = s.poolQueries().GetTenantByBotID(ctx, me.ID)
 	switch {
@@ -81,10 +113,13 @@ func (s *Service) Create(ctx context.Context, p CreateParams) (gen.Tenant, error
 		return gen.Tenant{}, fmt.Errorf("encrypt token: %w", err)
 	}
 	path := bot.WebhookPath(p.Token)
-	if err := s.tg.SetWebhook(ctx, p.Token, tgx.SetWebhookParams{
-		URL:            s.webhookBase + "/webhook/" + path,
-		AllowedUpdates: []string{"message", "callback_query"},
-	}); err != nil {
+	err = s.tg.SetWebhook(ctx, p.Token, tgx.SetWebhookParams{
+		URL:                s.webhookBase + "/webhook/" + path,
+		AllowedUpdates:     []string{"message", "callback_query"},
+		SecretToken:        bot.WebhookSecret(s.secretKey, p.Token),
+		DropPendingUpdates: true,
+	})
+	if err != nil {
 		return gen.Tenant{}, fmt.Errorf("set webhook: %w", err)
 	}
 

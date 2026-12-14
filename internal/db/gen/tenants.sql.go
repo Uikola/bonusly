@@ -62,6 +62,42 @@ func (q *Queries) CreateTenant(ctx context.Context, arg CreateTenantParams) (Ten
 	return i, err
 }
 
+const deleteTenant = `-- name: DeleteTenant :exec
+DELETE FROM tenants
+WHERE id = $1
+`
+
+func (q *Queries) DeleteTenant(ctx context.Context, id int64) error {
+	_, err := q.db.Exec(ctx, deleteTenant, id)
+	return err
+}
+
+const getTenant = `-- name: GetTenant :one
+SELECT id, is_master, bot_id, username, title, token_encrypted, webhook_path, status, trial_ends_at, paid_until, client_ui_mode, created_at
+FROM tenants
+WHERE id = $1
+`
+
+func (q *Queries) GetTenant(ctx context.Context, id int64) (Tenant, error) {
+	row := q.db.QueryRow(ctx, getTenant, id)
+	var i Tenant
+	err := row.Scan(
+		&i.ID,
+		&i.IsMaster,
+		&i.BotID,
+		&i.Username,
+		&i.Title,
+		&i.TokenEncrypted,
+		&i.WebhookPath,
+		&i.Status,
+		&i.TrialEndsAt,
+		&i.PaidUntil,
+		&i.ClientUiMode,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const getTenantByBotID = `-- name: GetTenantByBotID :one
 SELECT id, is_master, bot_id, username, title, token_encrypted, webhook_path, status, trial_ends_at, paid_until, client_ui_mode, created_at
 FROM tenants
@@ -112,6 +148,87 @@ func (q *Queries) GetTenantByWebhookPath(ctx context.Context, webhookPath string
 		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const listRunningTenants = `-- name: ListRunningTenants :many
+SELECT id, is_master, bot_id, username, title, token_encrypted, webhook_path, status, trial_ends_at, paid_until, client_ui_mode, created_at
+FROM tenants
+WHERE status IN ('trial', 'active')
+ORDER BY id
+`
+
+func (q *Queries) ListRunningTenants(ctx context.Context) ([]Tenant, error) {
+	rows, err := q.db.Query(ctx, listRunningTenants)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Tenant
+	for rows.Next() {
+		var i Tenant
+		if err := rows.Scan(
+			&i.ID,
+			&i.IsMaster,
+			&i.BotID,
+			&i.Username,
+			&i.Title,
+			&i.TokenEncrypted,
+			&i.WebhookPath,
+			&i.Status,
+			&i.TrialEndsAt,
+			&i.PaidUntil,
+			&i.ClientUiMode,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTenantsByOwner = `-- name: ListTenantsByOwner :many
+SELECT t.id, t.is_master, t.bot_id, t.username, t.title, t.token_encrypted, t.webhook_path, t.status, t.trial_ends_at, t.paid_until, t.client_ui_mode, t.created_at
+FROM tenants t
+JOIN members m ON m.tenant_id = t.id
+WHERE m.tg_id = $1 AND m.role = 'owner'
+ORDER BY t.id
+`
+
+func (q *Queries) ListTenantsByOwner(ctx context.Context, tgID int64) ([]Tenant, error) {
+	rows, err := q.db.Query(ctx, listTenantsByOwner, tgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Tenant
+	for rows.Next() {
+		var i Tenant
+		if err := rows.Scan(
+			&i.ID,
+			&i.IsMaster,
+			&i.BotID,
+			&i.Username,
+			&i.Title,
+			&i.TokenEncrypted,
+			&i.WebhookPath,
+			&i.Status,
+			&i.TrialEndsAt,
+			&i.PaidUntil,
+			&i.ClientUiMode,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const updateTenantTitle = `-- name: UpdateTenantTitle :exec

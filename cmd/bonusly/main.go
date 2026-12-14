@@ -5,9 +5,11 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -77,12 +79,29 @@ func run() error {
 	}
 	tg := tgx.NewClient(hc)
 
+	key, err := hex.DecodeString(cfg.TokenEncKey)
+	if err != nil {
+		return fmt.Errorf("decode TOKEN_ENC_KEY: %w", err)
+	}
 	cipher, err := tgx.NewCipher(cfg.TokenEncKey)
 	if err != nil {
 		return fmt.Errorf("init token cipher: %w", err)
 	}
+	masterBotID, err := tgx.BotID(cfg.MasterBotToken)
+	if err != nil {
+		return fmt.Errorf("MASTER_BOT_TOKEN: %w", err)
+	}
 
-	tenantsSvc := tenants.NewService(pool, tg, cipher, cfg.WebhookBaseURL, cfg.TrialDays, logger)
+	tenantsSvc := tenants.NewService(tenants.Deps{
+		Pool:        pool,
+		TG:          tg,
+		Cipher:      cipher,
+		MasterBotID: masterBotID,
+		SecretKey:   key,
+		WebhookBase: cfg.WebhookBaseURL,
+		Trial:       cfg.TrialDays,
+		Logger:      logger,
+	})
 
 	masterSvc, err := master.New(master.Deps{
 		Client:  hc,
@@ -95,8 +114,14 @@ func run() error {
 		return fmt.Errorf("create master bot: %w", err)
 	}
 
-	registry := bot.NewRegistry(logger)
+	registry := bot.NewRegistry(logger, key)
 	registry.Register(cfg.MasterBotToken, masterSvc)
+
+	bootstrapCtx, cancelBootstrap := context.WithTimeout(ctx, 30*time.Second)
+	defer cancelBootstrap()
+	if err := provisionMaster(bootstrapCtx, tg, cfg, key, logger); err != nil {
+		return err
+	}
 
 	srv := &http.Server{
 		Addr:              cfg.Addr,
@@ -132,5 +157,29 @@ func run() error {
 		return fmt.Errorf("shutdown http server: %w", err)
 	}
 	logger.Info("stopped")
+	return nil
+}
+
+// provisionMaster registers the master bot's webhook and command menu.
+// The webhook is only set in production: locally Telegram cannot reach the
+// instance and updates arrive through `tgdev relay` instead.
+func provisionMaster(ctx context.Context, tg *tgx.Client, cfg config.Config, key []byte, logger *slog.Logger) error {
+	if cfg.Env == config.EnvProd {
+		err := tg.SetWebhook(ctx, cfg.MasterBotToken, tgx.SetWebhookParams{
+			URL:            cfg.WebhookBaseURL + "/webhook/" + bot.WebhookPath(cfg.MasterBotToken),
+			AllowedUpdates: []string{"message", "callback_query"},
+			SecretToken:    bot.WebhookSecret(key, cfg.MasterBotToken),
+		})
+		if err != nil {
+			return fmt.Errorf("set master webhook: %w", err)
+		}
+		logger.Info("master webhook set")
+	} else {
+		logger.Info("master webhook is not set in local env; deliver updates with `go run ./cmd/tgdev relay`")
+	}
+
+	if err := tg.SetMyCommands(ctx, cfg.MasterBotToken, master.Commands()); err != nil {
+		logger.Warn("set master bot commands", "err", err)
+	}
 	return nil
 }

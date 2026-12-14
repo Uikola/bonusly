@@ -2,13 +2,17 @@ BINARY_NAME := bonusly
 BUILD_DIR := bin
 GO := go
 
-.PHONY: build test vet lint fmt tidy sqlc key run compose-up compose-down clean help
+.PHONY: build test test-integration vet lint fmt tidy sqlc key run compose-up compose-down clean help
 
 build: ## Build the binary into ./bin
 	$(GO) build -trimpath -o $(BUILD_DIR)/$(BINARY_NAME) ./cmd/bonusly
 
 test: ## Run all tests with the race detector
 	$(GO) test -race ./...
+
+test-integration: ## Run unit and integration tests against a real PostgreSQL
+	TEST_DATABASE_URL=$${TEST_DATABASE_URL:-postgres://bonusly:bonusly@localhost:5432/bonusly?sslmode=disable} \
+		$(GO) test -race -count=1 -tags=integration ./...
 
 vet: ## Run go vet
 	$(GO) vet ./...

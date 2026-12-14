@@ -31,11 +31,20 @@ func (f *fakeProcessor) callCount() int {
 	return f.calls
 }
 
+var testKey = []byte("unit-test-key")
+
 func newTestHandler(t *testing.T) (http.Handler, *bot.Registry) {
 	t.Helper()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	reg := bot.NewRegistry(logger)
+	reg := bot.NewRegistry(logger, testKey)
 	return New(Opts{Logger: logger, Registry: reg, Pool: nil}), reg
+}
+
+// webhookRequest builds a webhook POST signed with the bot's secret.
+func webhookRequest(token string, body string) *http.Request {
+	req := httptest.NewRequest(http.MethodPost, "/webhook/"+bot.WebhookPath(token), strings.NewReader(body))
+	req.Header.Set(bot.SecretHeader, bot.WebhookSecret(testKey, token))
+	return req
 }
 
 func TestHealthz(t *testing.T) {
@@ -69,15 +78,30 @@ func TestWebhook(t *testing.T) {
 		proc := &fakeProcessor{}
 		reg.Register("111:AAA", proc)
 
-		path := bot.WebhookPath("111:AAA")
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/webhook/"+path, strings.NewReader(`{"update_id":1}`)))
+		h.ServeHTTP(rec, webhookRequest("111:AAA", `{"update_id":1}`))
 
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
 		}
 		if proc.callCount() != 1 {
 			t.Fatalf("processor calls = %d, want 1", proc.callCount())
+		}
+	})
+
+	t.Run("unsigned update is dropped, still 200", func(t *testing.T) {
+		h, reg := newTestHandler(t)
+		proc := &fakeProcessor{}
+		reg.Register("111:CCC", proc)
+
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/webhook/"+bot.WebhookPath("111:CCC"), strings.NewReader(`{"update_id":1}`)))
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+		}
+		if proc.callCount() != 0 {
+			t.Fatalf("processor calls = %d, want 0", proc.callCount())
 		}
 	})
 
@@ -97,7 +121,7 @@ func TestWebhook(t *testing.T) {
 		reg.Register("111:BBB", &fakeProcessor{})
 
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/webhook/"+bot.WebhookPath("111:BBB"), strings.NewReader(`not-json`)))
+		h.ServeHTTP(rec, webhookRequest("111:BBB", `not-json`))
 
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)

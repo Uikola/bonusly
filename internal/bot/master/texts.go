@@ -1,6 +1,13 @@
 package master
 
-import tele "gopkg.in/telebot.v3"
+import (
+	"fmt"
+	"time"
+
+	tele "gopkg.in/telebot.v3"
+
+	"github.com/Uikola/bonusly/internal/db/gen"
+)
 
 // User-facing messages (Russian audience).
 
@@ -29,6 +36,7 @@ const (
 Токен — это доступ к боту, поэтому мы храним его только в зашифрованном виде.`
 
 	textTokenInvalid   = "Это не похоже на токен. Формат: 123456789:AAF... Скопируй токен из сообщения BotFather целиком."
+	textTokenMaster    = "Это токен мастер-бота Bonusly — он не для подключения. Создай для заведения отдельного бота через @BotFather и пришли его токен."
 	textTokenDuplicate = "Этот бот уже подключён к платформе. Если это ошибка, отправь /cancel и создай нового бота через @BotFather."
 	textTokenFailed    = "Не удалось подключить бота. Проверь токен и попробуй ещё раз."
 	textGenericError   = "Что-то пошло не так. Попробуй ещё раз через минуту."
@@ -49,13 +57,28 @@ const (
 Твой бот: @%s
 Наград в каталоге: %d
 
-Как пользоваться:
-• Клиент открывает бота и показывает QR-код
-• Сотрудник сканирует его через панель — клиент получает балл
+Открой своего бота и нажми /start — посмотри, как он отвечает клиенту.
+
+Как это работает:
+• Клиент открывает бота и получает карту с QR-кодом
+• Сотрудник сканирует QR — клиент получает балл
 • Клиент меняет баллы на награды из каталога
 
-Панель управления появится в этом боте — там каталог, сотрудники и статистика.
-Отправь /start, чтобы вернуться в начало.`
+Отправь /start, чтобы увидеть своих ботов или создать ещё одного.`
+
+	textOwnerMenu = `Твои боты — кнопки ниже. У каждого заведения свой бот и своя программа лояльности.
+
+Отправь /start, чтобы вернуться к этому меню.`
+	textHelp = `Я помогаю запустить программу лояльности для заведения.
+
+• /start — твои боты или создание нового
+• /cancel — прервать настройку и начать заново
+• /help — это сообщение
+
+Как работает бот заведения:
+• Клиент открывает бота и получает карту с QR-кодом
+• Сотрудник сканирует QR клиента — клиент получает балл за визит
+• За баллы клиент берёт награды из твоего каталога`
 
 	textNoStart    = "Отправь /start, чтобы начать настройку."
 	textUnknown    = "Не понял. Отправь /start, чтобы вернуться к настройке."
@@ -65,8 +88,15 @@ const (
 // Button and keyboard definitions.
 var (
 	btnConsent   = tele.Btn{Unique: "consent_accept", Text: "Принимаю условия"}
+	btnNewBot    = tele.Btn{Unique: "owner_new_bot", Text: "➕ Создать ещё бота"}
 	btnBotFather = tele.Btn{Text: "Открыть @BotFather", URL: "https://t.me/BotFather"}
 )
+
+// maxOwnerRows caps the bots listed in the owner menu.
+const maxOwnerRows = 8
+
+// msk is the timezone of the master bot's audience, used for date labels.
+var msk = time.FixedZone("MSK", 3*60*60)
 
 func consentKB() *tele.ReplyMarkup {
 	kb := &tele.ReplyMarkup{}
@@ -78,4 +108,34 @@ func botfatherKB() *tele.ReplyMarkup {
 	kb := &tele.ReplyMarkup{}
 	kb.Inline(kb.Row(btnBotFather))
 	return kb
+}
+
+// ownerKB lists the owner's bots as links, one per row, and the new-bot button.
+func ownerKB(tenants []gen.Tenant) *tele.ReplyMarkup {
+	kb := &tele.ReplyMarkup{}
+	rows := make([]tele.Row, 0, len(tenants)+1)
+	for _, t := range tenants {
+		if t.Username == "" {
+			continue
+		}
+		if len(rows) == maxOwnerRows {
+			break
+		}
+		rows = append(rows, kb.Row(tele.Btn{Text: tenantLabel(t), URL: "https://t.me/" + t.Username}))
+	}
+	rows = append(rows, kb.Row(btnNewBot))
+	kb.Inline(rows...)
+	return kb
+}
+
+// tenantLabel renders one owner-menu row with the subscription state.
+func tenantLabel(t gen.Tenant) string {
+	switch {
+	case t.Status == "suspended":
+		return t.Title + " · приостановлен"
+	case t.Status == "active" && t.PaidUntil.Valid:
+		return fmt.Sprintf("%s · оплачен до %s", t.Title, t.PaidUntil.Time.In(msk).Format("02.01"))
+	default:
+		return fmt.Sprintf("%s · триал до %s", t.Title, t.TrialEndsAt.Time.In(msk).Format("02.01"))
+	}
 }

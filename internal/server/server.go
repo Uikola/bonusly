@@ -63,14 +63,17 @@ func (o Opts) readyz(w http.ResponseWriter, req *http.Request) {
 
 // webhook dispatches a Telegram update to the bot registered under {path}.
 // It always responds 200: Telegram retries non-2xx aggressively, and
-// handler errors are already logged inside bot handlers.
+// handler errors are already logged inside bot handlers. A missing or wrong
+// secret is indistinguishable from an unknown path to the caller.
 func (o Opts) webhook(w http.ResponseWriter, req *http.Request) {
 	path := chi.URLParam(req, "path")
 
-	switch err := o.Registry.Dispatch(path, req.Body); {
+	switch err := o.Registry.Dispatch(path, req.Header.Get(bot.SecretHeader), req.Body); {
 	case err == nil:
 	case errors.Is(err, bot.ErrUnknownPath):
 		o.Logger.Warn("webhook for unknown bot", "path", path)
+	case errors.Is(err, bot.ErrBadSecret):
+		o.Logger.Warn("webhook secret mismatch", "path", path)
 	default:
 		o.Logger.Error("handle webhook update", "path", path, "err", err)
 	}

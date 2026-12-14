@@ -15,6 +15,7 @@ import (
 
 	"github.com/Uikola/bonusly/internal/db/gen"
 	"github.com/Uikola/bonusly/internal/tenants"
+	"github.com/Uikola/bonusly/internal/tgx"
 )
 
 // handlerTimeout bounds every DB/Telegram call made from handlers:
@@ -61,7 +62,9 @@ func New(d Deps) (*Service, error) {
 
 	b.Handle("/start", s.onStart)
 	b.Handle("/cancel", s.onCancel)
+	b.Handle("/help", s.onHelp)
 	b.Handle(&btnConsent, s.onConsent)
+	b.Handle(&btnNewBot, s.onNewBot)
 	b.Handle(tele.OnText, s.onText)
 
 	return s, nil
@@ -69,6 +72,15 @@ func New(d Deps) (*Service, error) {
 
 // Bot exposes the underlying telebot instance.
 func (s *Service) Bot() *tele.Bot { return s.bot }
+
+// Commands lists the master bot's command menu, in setMyCommands order.
+func Commands() []tgx.BotCommand {
+	return []tgx.BotCommand{
+		{Command: "start", Description: "Мои боты и создание нового"},
+		{Command: "help", Description: "Как пользоваться"},
+		{Command: "cancel", Description: "Прервать настройку"},
+	}
+}
 
 // ProcessUpdate satisfies bot.Processor.
 func (s *Service) ProcessUpdate(upd tele.Update) { s.bot.ProcessUpdate(upd) }
@@ -83,12 +95,45 @@ func (s *Service) onStart(c tele.Context) error {
 		return err
 	}
 	if state == nil {
+		owned, err := s.q.ListTenantsByOwner(ctx, uid)
+		if err != nil {
+			return fmt.Errorf("list owner tenants: %w", err)
+		}
+		if len(owned) > 0 {
+			return c.Send(textOwnerMenu, ownerKB(owned))
+		}
 		if err := s.saveState(ctx, uid, State{Step: StepConsent}); err != nil {
 			return err
 		}
 		return c.Send(textOffer, consentKB())
 	}
 	return s.prompt(c, *state)
+}
+
+func (s *Service) onHelp(c tele.Context) error {
+	return c.Send(textHelp)
+}
+
+// onNewBot starts a fresh onboarding from the owner menu.
+func (s *Service) onNewBot(c tele.Context) error {
+	uid := c.Sender().ID
+	ctx, cancel := handlerCtx()
+	defer cancel()
+
+	state, err := s.stateOf(ctx, uid)
+	if err != nil {
+		return err
+	}
+	if err := c.Respond(); err != nil {
+		return err
+	}
+	if state != nil {
+		return s.prompt(c, *state)
+	}
+	if err := s.saveState(ctx, uid, State{Step: StepConsent}); err != nil {
+		return err
+	}
+	return c.Send(textOffer, consentKB())
 }
 
 func (s *Service) onCancel(c tele.Context) error {
@@ -161,6 +206,8 @@ func (s *Service) handleToken(ctx context.Context, c tele.Context, uid int64, st
 
 	tenant, err := s.tenants.Create(ctx, tenants.CreateParams{Token: token, OwnerID: uid})
 	switch {
+	case errors.Is(err, tenants.ErrMasterToken):
+		return c.Send(textTokenMaster)
 	case errors.Is(err, tenants.ErrDuplicateBot):
 		return c.Send(textTokenDuplicate)
 	case err != nil:
