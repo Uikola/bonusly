@@ -82,10 +82,11 @@ func DB(t testing.TB) *pgxpool.Pool {
 // packageName returns the last path element of the calling test's package.
 func packageName() string {
 	pcs := make([]uintptr, 1)
+	// Frame 3 is the test helper that called DB, inside the package under test.
 	runtime.Callers(3, pcs)
 	full := runtime.FuncForPC(pcs[0]).Name()
-	_, last, _ := strings.Cut(full[strings.LastIndex(full, "/")+1:], ".")
-	return last
+	pkg, _, _ := strings.Cut(full[strings.LastIndex(full, "/")+1:], ".")
+	return pkg
 }
 
 func withDatabase(t testing.TB, base, name string) string {

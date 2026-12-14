@@ -4,6 +4,9 @@
 # environment and secrets
 .env
 
+# uploaded reward photos
+data/
+
 # coverage
 coverage.out
 coverage.html

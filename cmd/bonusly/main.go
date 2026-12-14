@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Uikola/bonusly/internal/api"
 	"github.com/Uikola/bonusly/internal/billing"
 	"github.com/Uikola/bonusly/internal/bot"
 	"github.com/Uikola/bonusly/internal/bot/child"
@@ -182,8 +183,21 @@ func run() error {
 	}
 
 	srv := &http.Server{
-		Addr:              cfg.Addr,
-		Handler:           server.New(server.Opts{Logger: logger, Registry: registry, Pool: pool}),
+		Addr: cfg.Addr,
+		Handler: server.New(server.Opts{
+			Logger:   logger,
+			Registry: registry,
+			Pool:     pool,
+			API: &api.Opts{
+				Store:          queries,
+				Loyalty:        loyaltySvc,
+				Cipher:         cipher,
+				DataDir:        cfg.DataDir,
+				MasterUsername: masterSvc.Bot().Me.Username,
+				MaxInitDataAge: cfg.InitDataMaxAge,
+				Logger:         logger,
+			},
+		}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,

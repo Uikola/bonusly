@@ -60,6 +60,13 @@ type Config struct {
 
 	// PaymentDetails tells owners how to pay; shown by /pay (PAYMENT_DETAILS).
 	PaymentDetails string
+
+	// DataDir stores uploaded reward photos (DATA_DIR, default "./data").
+	DataDir string
+
+	// InitDataMaxAge is how long a signed Mini App session is accepted
+	// (INITDATA_MAX_AGE, default 24h).
+	InitDataMaxAge time.Duration
 }
 
 // DefaultPaymentDetails is used until PAYMENT_DETAILS is configured.
@@ -130,6 +137,13 @@ func Load() (Config, error) {
 	c.BillingInterval = interval
 
 	c.PaymentDetails = envDefault("PAYMENT_DETAILS", DefaultPaymentDetails)
+	c.DataDir = envDefault("DATA_DIR", "./data")
+
+	age, err := time.ParseDuration(envDefault("INITDATA_MAX_AGE", "24h"))
+	if err != nil || age <= 0 {
+		return Config{}, fmt.Errorf("INITDATA_MAX_AGE must be a positive duration like 24h, got %q", os.Getenv("INITDATA_MAX_AGE"))
+	}
+	c.InitDataMaxAge = age
 
 	return c, nil
 }
