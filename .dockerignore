@@ -1,0 +1,9 @@
+.env
+.git
+.idea
+.opencode
+.superpowers
+bin
+data
+docs
+*.md
