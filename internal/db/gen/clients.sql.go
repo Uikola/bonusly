@@ -98,6 +98,32 @@ func (q *Queries) GetClient(ctx context.Context, arg GetClientParams) (Client, e
 	return i, err
 }
 
+const getClientByTgID = `-- name: GetClientByTgID :one
+SELECT id, tenant_id, tg_id, username, card_code, points, created_at
+FROM clients
+WHERE tenant_id = $1 AND tg_id = $2
+`
+
+type GetClientByTgIDParams struct {
+	TenantID int64 `json:"tenant_id"`
+	TgID     int64 `json:"tg_id"`
+}
+
+func (q *Queries) GetClientByTgID(ctx context.Context, arg GetClientByTgIDParams) (Client, error) {
+	row := q.db.QueryRow(ctx, getClientByTgID, arg.TenantID, arg.TgID)
+	var i Client
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.TgID,
+		&i.Username,
+		&i.CardCode,
+		&i.Points,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const lockClient = `-- name: LockClient :one
 SELECT id, tenant_id, tg_id, username, card_code, points, created_at
 FROM clients

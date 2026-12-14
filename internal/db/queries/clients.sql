@@ -10,6 +10,11 @@ SELECT *
 FROM clients
 WHERE tenant_id = $1 AND id = $2;
 
+-- name: GetClientByTgID :one
+SELECT *
+FROM clients
+WHERE tenant_id = $1 AND tg_id = $2;
+
 -- name: LockClient :one
 SELECT *
 FROM clients

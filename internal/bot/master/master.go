@@ -54,6 +54,8 @@ func New(d Deps) (*Service, error) {
 	b, err := tele.NewBot(tele.Settings{
 		Token:  d.Token,
 		Client: d.Client,
+		// User content (bot usernames) must not be parsed as markup.
+		ParseMode: tele.ModeDefault,
 		OnError: func(err error, c tele.Context) {
 			d.Logger.Error("master handler error", "err", bot.Redact(err, d.Token))
 		},

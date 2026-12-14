@@ -116,6 +116,25 @@ func (s *Service) ClientByID(ctx context.Context, tenantID, clientID int64) (gen
 	return client, nil
 }
 
+// ClientByTgID returns the client behind a Telegram user, or ErrNotFound
+// when that user never started the bot.
+func (s *Service) ClientByTgID(ctx context.Context, tenantID, tgID int64) (gen.Client, error) {
+	client, err := s.q.GetClientByTgID(ctx, gen.GetClientByTgIDParams{TenantID: tenantID, TgID: tgID})
+	if err != nil {
+		return gen.Client{}, notFound(err, ErrNotFound, "get client by tg id")
+	}
+	return client, nil
+}
+
+// Reward returns one reward of the tenant, active or not.
+func (s *Service) Reward(ctx context.Context, tenantID, rewardID int64) (gen.Reward, error) {
+	reward, err := s.q.GetReward(ctx, gen.GetRewardParams{TenantID: tenantID, ID: rewardID})
+	if err != nil {
+		return gen.Reward{}, notFound(err, ErrRewardUnavailable, "get reward")
+	}
+	return reward, nil
+}
+
 // AccrueParams describes a +1 accrual.
 type AccrueParams struct {
 	TenantID int64

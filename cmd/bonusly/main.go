@@ -115,12 +115,13 @@ func run() error {
 		Logger:   logger,
 		Factory: func(rt bot.Runtime) (bot.Processor, error) {
 			return child.New(child.Deps{
-				TenantID: rt.Tenant.ID,
-				Token:    rt.Token,
-				Client:   hc,
-				Loyalty:  loyaltySvc,
-				Store:    queries,
-				Logger:   logger,
+				TenantID:       rt.Tenant.ID,
+				Token:          rt.Token,
+				Client:         hc,
+				Loyalty:        loyaltySvc,
+				Store:          queries,
+				WebhookBaseURL: cfg.WebhookBaseURL,
+				Logger:         logger,
 			})
 		},
 	}, queries)
