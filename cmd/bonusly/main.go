@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Uikola/bonusly/internal/billing"
 	"github.com/Uikola/bonusly/internal/bot"
 	"github.com/Uikola/bonusly/internal/bot/child"
 	"github.com/Uikola/bonusly/internal/bot/master"
@@ -126,19 +127,47 @@ func run() error {
 		},
 	}, queries)
 
-	masterSvc, err := master.New(master.Deps{
-		Client:      hc,
-		Token:       cfg.MasterBotToken,
-		Queries:     queries,
-		Tenants:     tenantsSvc,
-		AttachChild: manager.Attach,
+	// The scheduler reaches owners through the master bot, which in turn
+	// needs the scheduler for /pay: the closure runs long after both exist.
+	var masterSvc *master.Service
+	billingDeps := billing.Deps{
+		Pool:        pool,
+		TG:          tg,
+		Bots:        manager,
+		Cipher:      cipher,
+		NotifyOwner: func(_ context.Context, tgID int64, text string) error { return masterSvc.Notify(tgID, text) },
+		SecretKey:   key,
+		WebhookBase: cfg.WebhookBaseURL,
+		Interval:    cfg.BillingInterval,
 		Logger:      logger,
+	}
+	if cfg.PlatformAdminTgID != 0 {
+		adminID := cfg.PlatformAdminTgID
+		billingDeps.NotifyOperator = func(_ context.Context, text string) error { return masterSvc.Notify(adminID, text) }
+	}
+	scheduler := billing.New(billingDeps)
+
+	masterSvc, err = master.New(master.Deps{
+		Client:          hc,
+		Token:           cfg.MasterBotToken,
+		Queries:         queries,
+		Tenants:         tenantsSvc,
+		AttachChild:     manager.Attach,
+		Billing:         scheduler,
+		PaymentDetails:  cfg.PaymentDetails,
+		PlatformAdminID: cfg.PlatformAdminTgID,
+		Logger:          logger,
 	})
 	if err != nil {
 		return fmt.Errorf("create master bot: %w", err)
 	}
 
 	registry.Register(cfg.MasterBotToken, masterSvc)
+	go func() {
+		if err := scheduler.Run(ctx); err != nil {
+			logger.Error("billing scheduler stopped", "err", err)
+		}
+	}()
 
 	loaded, err := manager.Load(ctx)
 	if err != nil {

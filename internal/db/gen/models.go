@@ -84,16 +84,19 @@ type Reward struct {
 }
 
 type Tenant struct {
-	ID             int64              `json:"id"`
-	IsMaster       bool               `json:"is_master"`
-	BotID          int64              `json:"bot_id"`
-	Username       string             `json:"username"`
-	Title          string             `json:"title"`
-	TokenEncrypted []byte             `json:"token_encrypted"`
-	WebhookPath    string             `json:"webhook_path"`
-	Status         string             `json:"status"`
-	TrialEndsAt    pgtype.Timestamptz `json:"trial_ends_at"`
-	PaidUntil      pgtype.Timestamptz `json:"paid_until"`
-	ClientUiMode   string             `json:"client_ui_mode"`
-	CreatedAt      pgtype.Timestamptz `json:"created_at"`
+	ID                  int64              `json:"id"`
+	IsMaster            bool               `json:"is_master"`
+	BotID               int64              `json:"bot_id"`
+	Username            string             `json:"username"`
+	Title               string             `json:"title"`
+	TokenEncrypted      []byte             `json:"token_encrypted"`
+	WebhookPath         string             `json:"webhook_path"`
+	Status              string             `json:"status"`
+	TrialEndsAt         pgtype.Timestamptz `json:"trial_ends_at"`
+	PaidUntil           pgtype.Timestamptz `json:"paid_until"`
+	ClientUiMode        string             `json:"client_ui_mode"`
+	CreatedAt           pgtype.Timestamptz `json:"created_at"`
+	TrialReminderSentAt pgtype.Timestamptz `json:"trial_reminder_sent_at"`
+	SuspendedAt         pgtype.Timestamptz `json:"suspended_at"`
+	PaymentNotifiedAt   pgtype.Timestamptz `json:"payment_notified_at"`
 }

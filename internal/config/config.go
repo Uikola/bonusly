@@ -48,7 +48,22 @@ type Config struct {
 
 	// TrialDays is the child bot trial period in days (TRIAL_DAYS, default 14).
 	TrialDays time.Duration
+
+	// PlatformAdminTgID is the Telegram id of the platform operator: the
+	// recipient of payment claims and the only account allowed to run the
+	// operator commands (PLATFORM_ADMIN_TG_ID, optional).
+	PlatformAdminTgID int64
+
+	// BillingInterval is the pause between subscription checks
+	// (BILLING_INTERVAL, default 1h).
+	BillingInterval time.Duration
+
+	// PaymentDetails tells owners how to pay; shown by /pay (PAYMENT_DETAILS).
+	PaymentDetails string
 }
+
+// DefaultPaymentDetails is used until PAYMENT_DETAILS is configured.
+const DefaultPaymentDetails = "Реквизиты для оплаты пока не настроены — напиши платформе."
 
 // Load reads the environment and validates the result.
 func Load() (Config, error) {
@@ -99,6 +114,22 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("TRIAL_DAYS must be a positive integer, got %q", os.Getenv("TRIAL_DAYS"))
 	}
 	c.TrialDays = time.Duration(days) * 24 * time.Hour
+
+	if raw := strings.TrimSpace(os.Getenv("PLATFORM_ADMIN_TG_ID")); raw != "" {
+		id, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || id <= 0 {
+			return Config{}, fmt.Errorf("PLATFORM_ADMIN_TG_ID must be a positive integer, got %q", raw)
+		}
+		c.PlatformAdminTgID = id
+	}
+
+	interval, err := time.ParseDuration(envDefault("BILLING_INTERVAL", "1h"))
+	if err != nil || interval <= 0 {
+		return Config{}, fmt.Errorf("BILLING_INTERVAL must be a positive duration like 1h or 10s, got %q", os.Getenv("BILLING_INTERVAL"))
+	}
+	c.BillingInterval = interval
+
+	c.PaymentDetails = envDefault("PAYMENT_DETAILS", DefaultPaymentDetails)
 
 	return c, nil
 }

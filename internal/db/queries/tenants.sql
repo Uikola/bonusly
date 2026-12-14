@@ -40,6 +40,52 @@ ORDER BY id;
 DELETE FROM tenants
 WHERE id = $1;
 
+-- name: ListTenants :many
+SELECT *
+FROM tenants
+ORDER BY id DESC
+LIMIT $1;
+
+-- name: ListTrialsEndingBefore :many
+SELECT *
+FROM tenants
+WHERE status = 'trial' AND trial_ends_at <= $1
+ORDER BY id;
+
+-- name: ListOverdueTenants :many
+SELECT *
+FROM tenants
+WHERE (status = 'trial' AND trial_ends_at <= $1)
+   OR (status = 'active' AND paid_until IS NOT NULL AND paid_until <= $1)
+ORDER BY id;
+
+-- name: SetTenantStatus :exec
+UPDATE tenants
+SET status = $2, suspended_at = $3
+WHERE id = $1;
+
+-- name: SetTrialReminderSent :exec
+UPDATE tenants
+SET trial_reminder_sent_at = $2
+WHERE id = $1;
+
+-- name: SetPaidUntil :exec
+UPDATE tenants
+SET paid_until = $2, status = $3, suspended_at = NULL, payment_notified_at = NULL
+WHERE id = $1;
+
+-- name: SetPaymentNotified :exec
+UPDATE tenants
+SET payment_notified_at = now()
+WHERE id = $1;
+
+-- name: GetOwnerTgID :one
+SELECT tg_id
+FROM members
+WHERE tenant_id = $1 AND role = 'owner'
+ORDER BY id
+LIMIT 1;
+
 -- name: UpdateTenantTitle :exec
 UPDATE tenants
 SET title = $2

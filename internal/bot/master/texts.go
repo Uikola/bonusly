@@ -1,7 +1,6 @@
 package master
 
 import (
-	"fmt"
 	"time"
 
 	tele "gopkg.in/telebot.v3"
@@ -80,6 +79,25 @@ const (
 • Сотрудник сканирует QR клиента — клиент получает балл за визит
 • За баллы клиент берёт награды из твоего каталога`
 
+	textPayChoose = "По какому заведению показать подписку?"
+	textPayNone   = "У тебя пока нет ботов. Создать первого: /start"
+	textPay       = `Подписка «%s»
+
+Статус: %s
+Тариф: %d ₽ в месяц за бота
+
+Как оплатить:
+%s
+
+После оплаты нажми «Я оплатил» — мы проверим платёж и продлим подписку.`
+
+	textClaimAccepted     = "Заявка принята"
+	textClaimAcceptedFor  = "Заявка на оплату «%s» принята. Проверим платёж и продлим подписку в течение дня — напишем сюда."
+	textOperatorNoTenants = "Заведений пока нет."
+	textOperatorActivated = "Заведение #%d активировано на %d дн."
+	textOperatorSuspended = "Заведение #%d приостановлено."
+	textOperatorUsage     = "Формат: /activate <id> [дней] или /suspend <id> [причина]. Список: /tenants"
+
 	textNoStart    = "Отправь /start, чтобы начать настройку."
 	textUnknown    = "Не понял. Отправь /start, чтобы вернуться к настройке."
 	textCancelDone = "Настройка остановлена. Отправь /start, чтобы начать заново."
@@ -123,19 +141,24 @@ func ownerKB(tenants []gen.Tenant) *tele.ReplyMarkup {
 		}
 		rows = append(rows, kb.Row(tele.Btn{Text: tenantLabel(t), URL: "https://t.me/" + t.Username}))
 	}
-	rows = append(rows, kb.Row(btnNewBot))
+	rows = append(rows, kb.Row(btnOwnerPay), kb.Row(btnNewBot))
 	kb.Inline(rows...)
 	return kb
 }
 
 // tenantLabel renders one owner-menu row with the subscription state.
 func tenantLabel(t gen.Tenant) string {
+	return t.Title + " · " + subscriptionLabel(t)
+}
+
+// subscriptionLabel names the current subscription state of a tenant.
+func subscriptionLabel(t gen.Tenant) string {
 	switch {
 	case t.Status == "suspended":
-		return t.Title + " · приостановлен"
+		return "приостановлен"
 	case t.Status == "active" && t.PaidUntil.Valid:
-		return fmt.Sprintf("%s · оплачен до %s", t.Title, t.PaidUntil.Time.In(msk).Format("02.01"))
+		return "оплачен до " + t.PaidUntil.Time.In(msk).Format("02.01")
 	default:
-		return fmt.Sprintf("%s · триал до %s", t.Title, t.TrialEndsAt.Time.In(msk).Format("02.01"))
+		return "триал до " + t.TrialEndsAt.Time.In(msk).Format("02.01")
 	}
 }

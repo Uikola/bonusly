@@ -35,6 +35,12 @@ type Deps struct {
 	Tenants *tenants.Service
 	// AttachChild starts the child bot of a freshly created tenant.
 	AttachChild func(ctx context.Context, tenantID int64) error
+	// Billing serves /pay and the operator commands; nil disables them.
+	Billing Billing
+	// PaymentDetails tells owners how to pay (config PAYMENT_DETAILS).
+	PaymentDetails string
+	// PlatformAdminID is the Telegram id allowed to run operator commands.
+	PlatformAdminID int64
 	// Logger receives handler and lifecycle logs.
 	Logger *slog.Logger
 }
@@ -43,10 +49,15 @@ type Deps struct {
 // It satisfies bot.Processor.
 type Service struct {
 	bot         *tele.Bot
+	token       string
 	q           *gen.Queries
 	tenants     *tenants.Service
 	attachChild func(ctx context.Context, tenantID int64) error
-	logger      *slog.Logger
+	billing     Billing
+
+	paymentDetails  string
+	platformAdminID int64
+	logger          *slog.Logger
 }
 
 // New builds the master bot and registers its handlers.
@@ -64,13 +75,32 @@ func New(d Deps) (*Service, error) {
 		return nil, bot.Redact(fmt.Errorf("create master bot: %w", err), d.Token)
 	}
 
-	s := &Service{bot: b, q: d.Queries, tenants: d.Tenants, attachChild: d.AttachChild, logger: d.Logger}
+	s := &Service{
+		bot:             b,
+		token:           d.Token,
+		q:               d.Queries,
+		tenants:         d.Tenants,
+		attachChild:     d.AttachChild,
+		billing:         d.Billing,
+		paymentDetails:  d.PaymentDetails,
+		platformAdminID: d.PlatformAdminID,
+		logger:          d.Logger,
+	}
 
 	b.Handle("/start", s.onStart)
 	b.Handle("/cancel", s.onCancel)
 	b.Handle("/help", s.onHelp)
+	b.Handle("/pay", s.onPay)
 	b.Handle(&btnConsent, s.onConsent)
 	b.Handle(&btnNewBot, s.onNewBot)
+	b.Handle(&btnOwnerPay, s.onPay)
+	b.Handle(&btnPayClaim, s.onPayClaim)
+	b.Handle(&btnPayDone, s.onPayDone)
+	if s.billing != nil && d.PlatformAdminID != 0 {
+		b.Handle("/tenants", s.onTenants)
+		b.Handle("/activate", s.onActivate)
+		b.Handle("/suspend", s.onSuspend)
+	}
 	b.Handle(tele.OnText, s.onText)
 
 	return s, nil
@@ -83,6 +113,7 @@ func (s *Service) Bot() *tele.Bot { return s.bot }
 func Commands() []tgx.BotCommand {
 	return []tgx.BotCommand{
 		{Command: "start", Description: "Мои боты и создание нового"},
+		{Command: "pay", Description: "Подписка и оплата"},
 		{Command: "help", Description: "Как пользоваться"},
 		{Command: "cancel", Description: "Прервать настройку"},
 	}

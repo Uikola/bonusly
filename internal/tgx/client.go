@@ -64,6 +64,14 @@ type GetUpdatesParams struct {
 	Timeout int   `json:"timeout,omitempty"`
 }
 
+// API is the provisioning subset of the Telegram Bot API. *Client
+// satisfies it; services take the interface so tests can substitute fakes.
+type API interface {
+	GetMe(ctx context.Context, token string) (*User, error)
+	SetWebhook(ctx context.Context, token string, p SetWebhookParams) error
+	DeleteWebhook(ctx context.Context, token string) error
+}
+
 // WebhookInfo describes the current webhook state as returned by getWebhookInfo.
 type WebhookInfo struct {
 	URL                  string `json:"url"`

@@ -19,7 +19,7 @@ INSERT INTO tenants (
     $1, $2, $3, $4, $5,
     $6, $7, $8
 )
-RETURNING id, is_master, bot_id, username, title, token_encrypted, webhook_path, status, trial_ends_at, paid_until, client_ui_mode, created_at
+RETURNING id, is_master, bot_id, username, title, token_encrypted, webhook_path, status, trial_ends_at, paid_until, client_ui_mode, created_at, trial_reminder_sent_at, suspended_at, payment_notified_at
 `
 
 type CreateTenantParams struct {
@@ -58,6 +58,9 @@ func (q *Queries) CreateTenant(ctx context.Context, arg CreateTenantParams) (Ten
 		&i.PaidUntil,
 		&i.ClientUiMode,
 		&i.CreatedAt,
+		&i.TrialReminderSentAt,
+		&i.SuspendedAt,
+		&i.PaymentNotifiedAt,
 	)
 	return i, err
 }
@@ -72,8 +75,23 @@ func (q *Queries) DeleteTenant(ctx context.Context, id int64) error {
 	return err
 }
 
+const getOwnerTgID = `-- name: GetOwnerTgID :one
+SELECT tg_id
+FROM members
+WHERE tenant_id = $1 AND role = 'owner'
+ORDER BY id
+LIMIT 1
+`
+
+func (q *Queries) GetOwnerTgID(ctx context.Context, tenantID int64) (int64, error) {
+	row := q.db.QueryRow(ctx, getOwnerTgID, tenantID)
+	var tg_id int64
+	err := row.Scan(&tg_id)
+	return tg_id, err
+}
+
 const getTenant = `-- name: GetTenant :one
-SELECT id, is_master, bot_id, username, title, token_encrypted, webhook_path, status, trial_ends_at, paid_until, client_ui_mode, created_at
+SELECT id, is_master, bot_id, username, title, token_encrypted, webhook_path, status, trial_ends_at, paid_until, client_ui_mode, created_at, trial_reminder_sent_at, suspended_at, payment_notified_at
 FROM tenants
 WHERE id = $1
 `
@@ -94,12 +112,15 @@ func (q *Queries) GetTenant(ctx context.Context, id int64) (Tenant, error) {
 		&i.PaidUntil,
 		&i.ClientUiMode,
 		&i.CreatedAt,
+		&i.TrialReminderSentAt,
+		&i.SuspendedAt,
+		&i.PaymentNotifiedAt,
 	)
 	return i, err
 }
 
 const getTenantByBotID = `-- name: GetTenantByBotID :one
-SELECT id, is_master, bot_id, username, title, token_encrypted, webhook_path, status, trial_ends_at, paid_until, client_ui_mode, created_at
+SELECT id, is_master, bot_id, username, title, token_encrypted, webhook_path, status, trial_ends_at, paid_until, client_ui_mode, created_at, trial_reminder_sent_at, suspended_at, payment_notified_at
 FROM tenants
 WHERE bot_id = $1
 `
@@ -120,12 +141,15 @@ func (q *Queries) GetTenantByBotID(ctx context.Context, botID int64) (Tenant, er
 		&i.PaidUntil,
 		&i.ClientUiMode,
 		&i.CreatedAt,
+		&i.TrialReminderSentAt,
+		&i.SuspendedAt,
+		&i.PaymentNotifiedAt,
 	)
 	return i, err
 }
 
 const getTenantByWebhookPath = `-- name: GetTenantByWebhookPath :one
-SELECT id, is_master, bot_id, username, title, token_encrypted, webhook_path, status, trial_ends_at, paid_until, client_ui_mode, created_at
+SELECT id, is_master, bot_id, username, title, token_encrypted, webhook_path, status, trial_ends_at, paid_until, client_ui_mode, created_at, trial_reminder_sent_at, suspended_at, payment_notified_at
 FROM tenants
 WHERE webhook_path = $1
 `
@@ -146,12 +170,59 @@ func (q *Queries) GetTenantByWebhookPath(ctx context.Context, webhookPath string
 		&i.PaidUntil,
 		&i.ClientUiMode,
 		&i.CreatedAt,
+		&i.TrialReminderSentAt,
+		&i.SuspendedAt,
+		&i.PaymentNotifiedAt,
 	)
 	return i, err
 }
 
+const listOverdueTenants = `-- name: ListOverdueTenants :many
+SELECT id, is_master, bot_id, username, title, token_encrypted, webhook_path, status, trial_ends_at, paid_until, client_ui_mode, created_at, trial_reminder_sent_at, suspended_at, payment_notified_at
+FROM tenants
+WHERE (status = 'trial' AND trial_ends_at <= $1)
+   OR (status = 'active' AND paid_until IS NOT NULL AND paid_until <= $1)
+ORDER BY id
+`
+
+func (q *Queries) ListOverdueTenants(ctx context.Context, trialEndsAt pgtype.Timestamptz) ([]Tenant, error) {
+	rows, err := q.db.Query(ctx, listOverdueTenants, trialEndsAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Tenant
+	for rows.Next() {
+		var i Tenant
+		if err := rows.Scan(
+			&i.ID,
+			&i.IsMaster,
+			&i.BotID,
+			&i.Username,
+			&i.Title,
+			&i.TokenEncrypted,
+			&i.WebhookPath,
+			&i.Status,
+			&i.TrialEndsAt,
+			&i.PaidUntil,
+			&i.ClientUiMode,
+			&i.CreatedAt,
+			&i.TrialReminderSentAt,
+			&i.SuspendedAt,
+			&i.PaymentNotifiedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRunningTenants = `-- name: ListRunningTenants :many
-SELECT id, is_master, bot_id, username, title, token_encrypted, webhook_path, status, trial_ends_at, paid_until, client_ui_mode, created_at
+SELECT id, is_master, bot_id, username, title, token_encrypted, webhook_path, status, trial_ends_at, paid_until, client_ui_mode, created_at, trial_reminder_sent_at, suspended_at, payment_notified_at
 FROM tenants
 WHERE status IN ('trial', 'active')
 ORDER BY id
@@ -179,6 +250,52 @@ func (q *Queries) ListRunningTenants(ctx context.Context) ([]Tenant, error) {
 			&i.PaidUntil,
 			&i.ClientUiMode,
 			&i.CreatedAt,
+			&i.TrialReminderSentAt,
+			&i.SuspendedAt,
+			&i.PaymentNotifiedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTenants = `-- name: ListTenants :many
+SELECT id, is_master, bot_id, username, title, token_encrypted, webhook_path, status, trial_ends_at, paid_until, client_ui_mode, created_at, trial_reminder_sent_at, suspended_at, payment_notified_at
+FROM tenants
+ORDER BY id DESC
+LIMIT $1
+`
+
+func (q *Queries) ListTenants(ctx context.Context, limit int32) ([]Tenant, error) {
+	rows, err := q.db.Query(ctx, listTenants, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Tenant
+	for rows.Next() {
+		var i Tenant
+		if err := rows.Scan(
+			&i.ID,
+			&i.IsMaster,
+			&i.BotID,
+			&i.Username,
+			&i.Title,
+			&i.TokenEncrypted,
+			&i.WebhookPath,
+			&i.Status,
+			&i.TrialEndsAt,
+			&i.PaidUntil,
+			&i.ClientUiMode,
+			&i.CreatedAt,
+			&i.TrialReminderSentAt,
+			&i.SuspendedAt,
+			&i.PaymentNotifiedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -191,7 +308,7 @@ func (q *Queries) ListRunningTenants(ctx context.Context) ([]Tenant, error) {
 }
 
 const listTenantsByOwner = `-- name: ListTenantsByOwner :many
-SELECT t.id, t.is_master, t.bot_id, t.username, t.title, t.token_encrypted, t.webhook_path, t.status, t.trial_ends_at, t.paid_until, t.client_ui_mode, t.created_at
+SELECT t.id, t.is_master, t.bot_id, t.username, t.title, t.token_encrypted, t.webhook_path, t.status, t.trial_ends_at, t.paid_until, t.client_ui_mode, t.created_at, t.trial_reminder_sent_at, t.suspended_at, t.payment_notified_at
 FROM tenants t
 JOIN members m ON m.tenant_id = t.id
 WHERE m.tg_id = $1 AND m.role = 'owner'
@@ -220,6 +337,9 @@ func (q *Queries) ListTenantsByOwner(ctx context.Context, tgID int64) ([]Tenant,
 			&i.PaidUntil,
 			&i.ClientUiMode,
 			&i.CreatedAt,
+			&i.TrialReminderSentAt,
+			&i.SuspendedAt,
+			&i.PaymentNotifiedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -229,6 +349,110 @@ func (q *Queries) ListTenantsByOwner(ctx context.Context, tgID int64) ([]Tenant,
 		return nil, err
 	}
 	return items, nil
+}
+
+const listTrialsEndingBefore = `-- name: ListTrialsEndingBefore :many
+SELECT id, is_master, bot_id, username, title, token_encrypted, webhook_path, status, trial_ends_at, paid_until, client_ui_mode, created_at, trial_reminder_sent_at, suspended_at, payment_notified_at
+FROM tenants
+WHERE status = 'trial' AND trial_ends_at <= $1
+ORDER BY id
+`
+
+func (q *Queries) ListTrialsEndingBefore(ctx context.Context, trialEndsAt pgtype.Timestamptz) ([]Tenant, error) {
+	rows, err := q.db.Query(ctx, listTrialsEndingBefore, trialEndsAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Tenant
+	for rows.Next() {
+		var i Tenant
+		if err := rows.Scan(
+			&i.ID,
+			&i.IsMaster,
+			&i.BotID,
+			&i.Username,
+			&i.Title,
+			&i.TokenEncrypted,
+			&i.WebhookPath,
+			&i.Status,
+			&i.TrialEndsAt,
+			&i.PaidUntil,
+			&i.ClientUiMode,
+			&i.CreatedAt,
+			&i.TrialReminderSentAt,
+			&i.SuspendedAt,
+			&i.PaymentNotifiedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const setPaidUntil = `-- name: SetPaidUntil :exec
+UPDATE tenants
+SET paid_until = $2, status = $3, suspended_at = NULL, payment_notified_at = NULL
+WHERE id = $1
+`
+
+type SetPaidUntilParams struct {
+	ID        int64              `json:"id"`
+	PaidUntil pgtype.Timestamptz `json:"paid_until"`
+	Status    string             `json:"status"`
+}
+
+func (q *Queries) SetPaidUntil(ctx context.Context, arg SetPaidUntilParams) error {
+	_, err := q.db.Exec(ctx, setPaidUntil, arg.ID, arg.PaidUntil, arg.Status)
+	return err
+}
+
+const setPaymentNotified = `-- name: SetPaymentNotified :exec
+UPDATE tenants
+SET payment_notified_at = now()
+WHERE id = $1
+`
+
+func (q *Queries) SetPaymentNotified(ctx context.Context, id int64) error {
+	_, err := q.db.Exec(ctx, setPaymentNotified, id)
+	return err
+}
+
+const setTenantStatus = `-- name: SetTenantStatus :exec
+UPDATE tenants
+SET status = $2, suspended_at = $3
+WHERE id = $1
+`
+
+type SetTenantStatusParams struct {
+	ID          int64              `json:"id"`
+	Status      string             `json:"status"`
+	SuspendedAt pgtype.Timestamptz `json:"suspended_at"`
+}
+
+func (q *Queries) SetTenantStatus(ctx context.Context, arg SetTenantStatusParams) error {
+	_, err := q.db.Exec(ctx, setTenantStatus, arg.ID, arg.Status, arg.SuspendedAt)
+	return err
+}
+
+const setTrialReminderSent = `-- name: SetTrialReminderSent :exec
+UPDATE tenants
+SET trial_reminder_sent_at = $2
+WHERE id = $1
+`
+
+type SetTrialReminderSentParams struct {
+	ID                  int64              `json:"id"`
+	TrialReminderSentAt pgtype.Timestamptz `json:"trial_reminder_sent_at"`
+}
+
+func (q *Queries) SetTrialReminderSent(ctx context.Context, arg SetTrialReminderSentParams) error {
+	_, err := q.db.Exec(ctx, setTrialReminderSent, arg.ID, arg.TrialReminderSentAt)
+	return err
 }
 
 const updateTenantTitle = `-- name: UpdateTenantTitle :exec
