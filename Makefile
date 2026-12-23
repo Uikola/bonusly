@@ -2,7 +2,7 @@ BINARY_NAME := bonusly
 BUILD_DIR := bin
 GO := go
 
-.PHONY: build test test-integration vet lint fmt tidy sqlc vendor key run compose-up compose-down clean help
+.PHONY: build test test-integration vet lint fmt tidy sqlc key run compose-up compose-down clean help
 
 build: ## Build the binary into ./bin
 	$(GO) build -trimpath -o $(BUILD_DIR)/$(BINARY_NAME) ./cmd/bonusly
@@ -28,12 +28,6 @@ tidy: ## Sync module dependencies
 
 sqlc: ## Generate type-safe DB code from queries (requires sqlc)
 	sqlc generate
-
-vendor: ## Download the Mini App libraries into web/vendor (run once, needs network)
-	curl -fsSL -o web/vendor/telegram-web-app.js https://telegram.org/js/telegram-web-app.js
-	curl -fsSL -o web/vendor/vue.global.prod.js https://cdn.jsdelivr.net/npm/vue@3.4.31/dist/vue.global.prod.js
-	curl -fsSL -o web/vendor/html5-qrcode.min.js https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js
-	rm -f web/vendor/.gitkeep
 
 key: ## Generate a TOKEN_ENC_KEY value for .env
 	$(GO) run ./cmd/bonusly -genkey

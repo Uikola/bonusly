@@ -16,11 +16,7 @@ import (
 func newWebHandler(t *testing.T) http.Handler {
 	t.Helper()
 	fsys := fstest.MapFS{
-		"admin/index.html":   {Data: []byte("<h1>panel</h1>")},
-		"scanner/index.html": {Data: []byte("<h1>scanner</h1>")},
-		"assets/app.css":     {Data: []byte("body{}")},
-		"vendor/vue.js":      {Data: []byte("Vue={}")},
-		"legal/offer.html":   {Data: []byte("<h1>offer</h1>")},
+		"legal/offer.html": {Data: []byte("<h1>offer</h1>")},
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	return New(Opts{Logger: logger, Registry: bot.NewRegistry(logger, testKey), Web: http.FS(fsys)})
@@ -33,13 +29,6 @@ func TestWebRoutes(t *testing.T) {
 	cases := []struct {
 		path, body, contentType string
 	}{
-		{"/app/" + slug + "/admin/", "panel", "text/html"},
-		{"/app/" + slug + "/admin", "panel", "text/html"},
-		{"/app/" + slug + "/scanner/", "scanner", "text/html"},
-		{"/app/" + slug + "/scanner", "scanner", "text/html"},
-		{"/app/anything/scanner/", "scanner", "text/html"},
-		{"/app/assets/app.css", "body{}", "text/css"},
-		{"/app/vendor/vue.js", "Vue={}", "javascript"},
 		{"/legal/offer", "offer", "text/html"},
 	}
 	for _, tc := range cases {
@@ -54,7 +43,7 @@ func TestWebRoutes(t *testing.T) {
 		}
 	}
 
-	for _, path := range []string{"/legal/unknown", "/legal/Offer", "/app/assets/missing.css", "/app/" + slug + "/other/"} {
+	for _, path := range []string{"/legal/unknown", "/legal/Offer", "/app/" + slug + "/scanner/", "/app/assets/app.css"} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
 		if rec.Code != http.StatusNotFound {
@@ -72,21 +61,18 @@ func TestWebDisabled(t *testing.T) {
 	}
 }
 
-// TestEmbeddedWeb makes sure the real Mini Apps are embedded and served.
-func TestEmbeddedWeb(t *testing.T) {
+// TestEmbeddedLegal makes sure the real legal pages are embedded and served.
+func TestEmbeddedLegal(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	h := New(Opts{Logger: logger, Registry: bot.NewRegistry(logger, testKey), Web: http.FS(web.FS)})
-	slug := strings.Repeat("b", 32)
 
 	for path, want := range map[string]string{
-		"/app/" + slug + "/admin/":   `id="app"`,
-		"/app/" + slug + "/scanner/": `id="reader"`,
-		"/app/assets/api.js":         "global.Bonusly",
-		"/app/assets/app.css":        "--tg-theme-bg-color",
+		"/legal/offer":   "оферта",
+		"/legal/privacy": "персональн",
 	} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
-		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), want) {
+		if rec.Code != http.StatusOK || !strings.Contains(strings.ToLower(rec.Body.String()), want) {
 			t.Errorf("GET %s = %d, want 200 containing %q", path, rec.Code, want)
 		}
 	}

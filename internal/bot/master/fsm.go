@@ -15,18 +15,37 @@ const (
 	StepAwaitToken   Step = "awaiting_token"
 	StepAwaitTitle   Step = "awaiting_title"
 	StepAwaitRewards Step = "awaiting_rewards"
+
+	// Venue management states: the same state row doubles as a scratchpad
+	// for multi-message edits started from the menus.
+	StepRewardTitle Step = "reward_title"
+	StepRewardCost  Step = "reward_cost"
+	StepStaffCode   Step = "staff_code"
 )
+
+// onboardingActive reports whether the chat is in the middle of the
+// first-run onboarding, which the menu buttons must not interrupt.
+func (s Step) onboardingActive() bool {
+	switch s {
+	case StepConsent, StepAwaitToken, StepAwaitTitle, StepAwaitRewards:
+		return true
+	}
+	return false
+}
 
 // maxRewards limits how many rewards are collected during onboarding.
 const maxRewards = 3
 
-// State is the persisted onboarding progress for one chat.
+// State is the persisted progress for one chat.
 // Step is stored in its own column and not serialized into the payload.
 type State struct {
 	Step      Step   `json:"-"`
 	TenantID  int64  `json:"tenant_id,omitempty"`
 	Username  string `json:"username,omitempty"`
 	Collected int    `json:"collected,omitempty"`
+	// RewardID is the reward being edited (0: a new one in the making).
+	RewardID int64  `json:"reward_id,omitempty"`
+	RewardT  string `json:"reward_title,omitempty"`
 }
 
 func (s State) encode() ([]byte, error) {

@@ -56,9 +56,9 @@ func (s *Service) onPay(c tele.Context) error {
 	}
 	switch {
 	case s.billing == nil || len(owned) == 0:
-		return c.Send(textPayNone)
+		return s.show(c, textPayNone, nil)
 	case len(owned) == 1:
-		return c.Send(s.payText(owned[0]), payKB(owned[0].ID))
+		return s.show(c, s.payText(owned[0]), payKB(owned[0].ID))
 	}
 
 	kb := &tele.ReplyMarkup{}
@@ -67,7 +67,7 @@ func (s *Service) onPay(c tele.Context) error {
 		rows = append(rows, kb.Row(kb.Data(tenantLabel(t), btnPayClaim.Unique, strconv.FormatInt(t.ID, 10))))
 	}
 	kb.Inline(rows...)
-	return c.Send(textPayChoose, kb)
+	return s.show(c, textPayChoose, kb)
 }
 
 // onPayClaim shows the payment screen of one tenant chosen from a list.
@@ -87,9 +87,9 @@ func (s *Service) onPayClaim(c tele.Context) error {
 		return err
 	}
 	if !ok {
-		return c.Send(textPayNone)
+		return s.show(c, textPayNone, nil)
 	}
-	return c.Send(s.payText(tenant), payKB(tenant.ID))
+	return s.show(c, s.payText(tenant), payKB(tenant.ID))
 }
 
 // onPayDone records the owner's payment claim and alerts the operator.
@@ -114,7 +114,7 @@ func (s *Service) onPayDone(c tele.Context) error {
 	if err := c.Respond(&tele.CallbackResponse{Text: textClaimAccepted, ShowAlert: true}); err != nil {
 		return err
 	}
-	return c.Send(fmt.Sprintf(textClaimAcceptedFor, tenant.Title))
+	return s.show(c, fmt.Sprintf(textClaimAcceptedFor, tenant.Title), nil)
 }
 
 func (s *Service) payText(t gen.Tenant) string {
@@ -165,13 +165,13 @@ func (s *Service) onTenants(c tele.Context) error {
 		return err
 	}
 	if len(tenants) == 0 {
-		return c.Send(textOperatorNoTenants)
+		return s.show(c, textOperatorNoTenants, nil)
 	}
 	lines := make([]string, 0, len(tenants))
 	for _, t := range tenants {
 		lines = append(lines, fmt.Sprintf("#%d %s · %s", t.ID, t.Title, subscriptionLabel(t)))
 	}
-	return c.Send(strings.Join(lines, "\n"))
+	return s.show(c, strings.Join(lines, "\n"), nil)
 }
 
 // onActivate records a verified payment: /activate <id> [days].
@@ -182,16 +182,16 @@ func (s *Service) onActivate(c tele.Context) error {
 	}
 	id, days, ok := parseIDAndNumber(c.Data(), 30)
 	if !ok {
-		return c.Send(textOperatorUsage)
+		return s.show(c, textOperatorUsage, nil)
 	}
 	ctx, cancel := handlerCtx()
 	defer cancel()
 
 	if err := s.billing.Activate(ctx, id, time.Now(), time.Duration(days)*24*time.Hour); err != nil {
 		s.logger.Error("activate tenant", "tenant_id", id, "err", err)
-		return c.Send(textGenericError)
+		return s.show(c, textGenericError, nil)
 	}
-	return c.Send(fmt.Sprintf(textOperatorActivated, id, days))
+	return s.show(c, fmt.Sprintf(textOperatorActivated, id, days), nil)
 }
 
 // onSuspend takes a tenant offline: /suspend <id> [причина].
@@ -202,16 +202,16 @@ func (s *Service) onSuspend(c tele.Context) error {
 	}
 	id, reason, ok := cutID(c.Data())
 	if !ok {
-		return c.Send(textOperatorUsage)
+		return s.show(c, textOperatorUsage, nil)
 	}
 	ctx, cancel := handlerCtx()
 	defer cancel()
 
 	if err := s.billing.Suspend(ctx, id, time.Now(), reason); err != nil {
 		s.logger.Error("suspend tenant", "tenant_id", id, "err", err)
-		return c.Send(textGenericError)
+		return s.show(c, textGenericError, nil)
 	}
-	return c.Send(fmt.Sprintf(textOperatorSuspended, id))
+	return s.show(c, fmt.Sprintf(textOperatorSuspended, id), nil)
 }
 
 // parseIDAndNumber reads "<id> [number]" with a default for the number.

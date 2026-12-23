@@ -9,6 +9,24 @@ import (
 	"context"
 )
 
+const countRewardRedemptions = `-- name: CountRewardRedemptions :one
+SELECT count(*)
+FROM redemptions
+WHERE tenant_id = $1 AND reward_id = $2
+`
+
+type CountRewardRedemptionsParams struct {
+	TenantID int64 `json:"tenant_id"`
+	RewardID int64 `json:"reward_id"`
+}
+
+func (q *Queries) CountRewardRedemptions(ctx context.Context, arg CountRewardRedemptionsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countRewardRedemptions, arg.TenantID, arg.RewardID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createReward = `-- name: CreateReward :one
 INSERT INTO rewards (tenant_id, title, cost_points)
 VALUES ($1, $2, $3)
@@ -34,6 +52,24 @@ func (q *Queries) CreateReward(ctx context.Context, arg CreateRewardParams) (Rew
 		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const deleteReward = `-- name: DeleteReward :execrows
+DELETE FROM rewards
+WHERE tenant_id = $1 AND id = $2
+`
+
+type DeleteRewardParams struct {
+	TenantID int64 `json:"tenant_id"`
+	ID       int64 `json:"id"`
+}
+
+func (q *Queries) DeleteReward(ctx context.Context, arg DeleteRewardParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteReward, arg.TenantID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const getReward = `-- name: GetReward :one

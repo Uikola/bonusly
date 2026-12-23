@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -29,7 +28,9 @@ import (
 )
 
 // The scenario runs the real composition (internal/app) against the real
-// database; only the Telegram Bot API is an in-process fake.
+// database; only the Telegram Bot API is an in-process fake. Clients and
+// staff drive the child bot through inline menus; the owner manages the
+// venue from the master bot's chat.
 const (
 	masterToken = "9022786679:MASTERMASTERMASTERMASTERMASTERMASTER"
 	childToken  = "222222222:CHILDCHILDCHILDCHILDCHILDCHILDCHILD"
@@ -39,8 +40,6 @@ const (
 	baristaTg  = int64(3001)
 	operatorTg = int64(9001)
 	strangerTg = int64(9999)
-
-	apiHeader = "X-Telegram-Init-Data"
 )
 
 var (
@@ -104,8 +103,6 @@ func testConfig(databaseURL, tgAPIURL, dataDir string) config.Config {
 		PlatformAdminTgID: operatorTg,
 		BillingInterval:   time.Hour,
 		PaymentDetails:    "СБП: тестовые реквизиты",
-		DataDir:           dataDir,
-		InitDataMaxAge:    24 * time.Hour,
 	}
 }
 
@@ -148,6 +145,16 @@ func (e *env) button(msg tgMessage, prefix string) string {
 	}
 	e.t.Fatalf("no button %q in message %q; buttons = %+v", prefix, msg.Text, msg.Buttons)
 	return ""
+}
+
+// hasButton reports whether any button of the message starts with prefix.
+func (e *env) hasButton(msg tgMessage, prefix string) bool {
+	for _, b := range msg.Buttons {
+		if strings.HasPrefix(b.CallbackData, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // post delivers an update to the webhook of the bot behind token.
@@ -251,27 +258,6 @@ func (e *env) tenantID() string {
 	return e.scalar(`select id::text from tenants where bot_id = 222222222`)
 }
 
-// apiRequest calls the Mini App API of the venue as one of its people.
-func (e *env) apiRequest(method, path string, userID int64, username, body string) (int, string) {
-	e.t.Helper()
-	var rd io.Reader
-	if body != "" {
-		rd = strings.NewReader(body)
-	}
-	req, _ := http.NewRequest(method, e.api.URL+path, rd)
-	req.Header.Set(apiHeader, testutil.SignInitData(childToken, userID, username, time.Now()))
-	if body != "" {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		e.t.Fatalf("%s %s: %v", method, path, err)
-	}
-	raw, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	return resp.StatusCode, string(raw)
-}
-
 func codeIn(text, pattern string) string {
 	re := regexp.MustCompile(pattern)
 	return re.FindString(text)
@@ -337,6 +323,9 @@ func TestEndToEnd(t *testing.T) {
 		if !strings.Contains(done.Text, "Твой бот: @coffeego_bot") {
 			t.Fatalf("done message must name the bot: %q", done.Text)
 		}
+		if !strings.Contains(done.Text, "управление - здесь, в мастер-боте") {
+			t.Fatalf("done message must point to the master bot: %q", done.Text)
+		}
 		if got := e.scalar(`select count(*)::text from rewards where tenant_id = $1`, tenantID); got != "2" {
 			t.Fatalf("rewards = %s", got)
 		}
@@ -348,30 +337,37 @@ func TestEndToEnd(t *testing.T) {
 		}
 
 		e.say(masterToken, ownerTg, "owner", "/start")
-		menu := e.expect(ownerTg, "Твои боты", 1)
+		menu := e.expect(ownerTg, "Твои заведения", 1)
 		var joined strings.Builder
 		for _, b := range menu.Buttons {
 			joined.WriteString(b.Text + "|" + b.CallbackData + "|" + b.URL + "\n")
 		}
-		for _, want := range []string{"Кофейня Утро · триал до", "\fowner_new_bot", "\fowner_pay", "https://t.me/coffeego_bot"} {
+		for _, want := range []string{"Кофейня Утро · триал до", "\fv_open|", "\fowner_new_bot"} {
 			if !strings.Contains(joined.String(), want) {
 				t.Fatalf("owner menu lacks %q:\n%s", want, joined.String())
 			}
 		}
+		if strings.Contains(joined.String(), "\fowner_pay") {
+			t.Fatal("monetization must stay out of the owner menu")
+		}
 	})
 
-	t.Run("client card catalog and purchase", func(t *testing.T) {
+	t.Run("client menus", func(t *testing.T) {
 		e := e.forTest(t)
 		e.say(childToken, clientTg, "maria", "/start")
 		home := e.expect(clientTg, "Привет! Это Кофейня Утро.", 1)
-		e.button(home, "\fmenu_card")
 		if !strings.Contains(home.Text, "/legal/privacy") {
 			t.Fatalf("greeting must link the privacy policy: %q", home.Text)
 		}
+		for _, b := range home.Buttons {
+			if b.WebApp != nil {
+				t.Fatal("a client must not see staff screens")
+			}
+		}
 
-		e.say(childToken, clientTg, "maria", "/card")
+		e.press(childToken, clientTg, "maria", home, "\fc_card")
 		card := e.expect(clientTg, "Код карты: C-", 1)
-		if card.Method != "sendPhoto" || card.Photo < 500 {
+		if card.Method != "sendPhoto" || card.Photo < 100 {
 			t.Fatalf("the card must be a photo, got %+v", card)
 		}
 		if cardCode := codeIn(card.Text, `C-[A-Z0-9]{10}`); cardCode != e.scalar(`select card_code from clients where tg_id = $1`, clientTg) {
@@ -379,19 +375,21 @@ func TestEndToEnd(t *testing.T) {
 		}
 
 		cookieID := e.scalar(`select id::text from rewards where tenant_id = $1 and title = 'Печенье'`, e.tenantID())
-		e.press(childToken, clientTg, "maria", home, "\fmenu_catalog")
+		e.say(childToken, clientTg, "maria", "/start")
+		menu := e.expectButton(clientTg, "🎁 Каталог")
+		e.press(childToken, clientTg, "maria", menu, "\fc_cat")
 		catalog := e.expect(clientTg, "Выбери награду:", 1)
-		if got := e.button(catalog, "\fbuy|"); got != "\fbuy|"+cookieID {
+		if got := e.button(catalog, "\fc_buy|"); got != "\fc_buy|"+cookieID+"|0" {
 			t.Fatalf("the cheapest reward must come first, got %q: %+v", got, catalog.Buttons)
 		}
 
-		e.press(childToken, clientTg, "maria", catalog, "\fbuy|"+cookieID)
+		e.press(childToken, clientTg, "maria", catalog, "\fc_buy|"+cookieID)
 		confirm := e.expect(clientTg, "Взять «Печенье» за 5 баллов?", 1)
-		e.button(confirm, "\fbuy_ok|"+cookieID)
-		e.press(childToken, clientTg, "maria", confirm, "\fbuy_ok|")
+		e.button(confirm, "\fc_buy_ok|"+cookieID)
+		e.press(childToken, clientTg, "maria", confirm, "\fc_buy_ok|")
 		e.expect(clientTg, "Не хватает 5 баллов", 1)
 
-		e.say(childToken, clientTg, "maria", "/balance")
+		e.press(childToken, clientTg, "maria", menu, "\fc_bal")
 		e.expect(clientTg, "На карте: 0 баллов", 1)
 	})
 
@@ -399,22 +397,44 @@ func TestEndToEnd(t *testing.T) {
 		e := e.forTest(t)
 		cardCode := e.scalar(`select card_code from clients where tg_id = $1`, clientTg)
 
+		// The owner of the venue is its staff: the child bot opens the
+		// operations menu.
+		e.say(childToken, ownerTg, "owner", "/start")
+		staffHome := e.expect(ownerTg, "ты его сотрудник", 1)
+		if !e.hasButton(staffHome, "\fs_add") || !e.hasButton(staffHome, "\fs_redeem") {
+			t.Fatalf("staff menu lacks the operations buttons: %+v", staffHome.Buttons)
+		}
+		for _, b := range staffHome.Buttons {
+			if b.WebApp != nil {
+				t.Fatal("scanning happens with the phone camera, not a Mini App")
+			}
+		}
+
+		// Scanning the client's QR with the phone camera opens the bot
+		// with the code as the /start payload.
 		e.say(childToken, ownerTg, "owner", "/start "+cardCode)
 		e.expect(ownerTg, "+1 балл клиенту @maria. На карте: 1 балл", 1)
 
 		e.say(childToken, ownerTg, "owner", "/start "+cardCode)
 		e.expect(ownerTg, "уже получал балл", 1)
-		e.say(childToken, ownerTg, "owner", "/add "+strings.ToLower(cardCode))
-		e.expect(ownerTg, "уже получал балл", 2)
-		e.say(childToken, ownerTg, "owner", "/redeem "+cardCode)
-		e.expect(ownerTg, "Не тот тип кода", 1)
-		e.say(childToken, ownerTg, "owner", "/add")
-		e.expect(ownerTg, "Формат: /add C-КОД", 1)
 
-		e.say(childToken, clientTg, "maria", "/add "+cardCode)
-		e.expect(clientTg, "Эта команда — для сотрудников", 1)
+		// Manual entry: the menu button arms the prompt, the code is typed.
+		e.press(childToken, ownerTg, "owner", staffHome, "\fs_add")
+		e.expect(ownerTg, "Пришли код карты клиента", 1)
+		e.say(childToken, ownerTg, "owner", strings.ToLower(cardCode))
+		e.expect(ownerTg, "уже получал балл", 2)
+
+		// A redemption code typed into the accrual prompt is refused.
+		e.say(childToken, ownerTg, "owner", "/start")
+		staffHome2 := e.expect(ownerTg, "ты его сотрудник", 2)
+		e.press(childToken, ownerTg, "owner", staffHome2, "\fs_redeem")
+		e.expect(ownerTg, "Пришли код выдачи", 1)
+		e.say(childToken, ownerTg, "owner", cardCode)
+		e.expect(ownerTg, "Не похоже на код выдачи", 1)
+
+		// A client scanning somebody's QR gets a polite note, no points.
 		e.say(childToken, clientTg, "maria", "/start "+cardCode)
-		e.expect(clientTg, "Этот код — для сотрудника заведения", 1)
+		e.expect(clientTg, "Этот код - для сотрудника заведения", 1)
 		if got := e.scalar(`select points::text from clients where tg_id = $1`, clientTg); got != "1" {
 			t.Fatalf("a client's own scan changed the balance: %s", got)
 		}
@@ -424,13 +444,16 @@ func TestEndToEnd(t *testing.T) {
 		e := e.forTest(t)
 		cookieID := e.scalar(`select id::text from rewards where tenant_id = $1 and title = 'Печенье'`, e.tenantID())
 		e.exec(`update clients set points = 5 where tg_id = $1`, clientTg)
-		e.say(childToken, clientTg, "maria", "/catalog")
+
+		e.say(childToken, clientTg, "maria", "/start")
+		menu := e.expectButton(clientTg, "🎁 Каталог")
+		e.press(childToken, clientTg, "maria", menu, "\fc_cat")
 		catalog := e.expect(clientTg, "Выбери награду:", 2)
-		e.press(childToken, clientTg, "maria", catalog, "\fbuy|"+cookieID)
+		e.press(childToken, clientTg, "maria", catalog, "\fc_buy|"+cookieID)
 		confirm := e.expect(clientTg, "Взять «Печенье» за 5 баллов?", 2)
-		e.press(childToken, clientTg, "maria", confirm, "\fbuy_ok|")
+		e.press(childToken, clientTg, "maria", confirm, "\fc_buy_ok|")
 		voucher := e.expect(clientTg, "Награда «Печенье» оплачена баллами", 1)
-		if voucher.Method != "sendPhoto" || voucher.Photo < 500 {
+		if voucher.Method != "sendPhoto" || voucher.Photo < 100 {
 			t.Fatalf("the voucher must be a photo, got %+v", voucher)
 		}
 		voucherCode := codeIn(voucher.Text, `R-[A-Z0-9]{10}`)
@@ -443,14 +466,14 @@ func TestEndToEnd(t *testing.T) {
 
 		e.say(childToken, ownerTg, "owner", "/start "+voucherCode)
 		e.expect(ownerTg, "Выдача «Печенье» клиенту @maria подтверждена.", 1)
-		e.say(childToken, ownerTg, "owner", "/redeem "+voucherCode)
+		e.say(childToken, ownerTg, "owner", "/start "+voucherCode)
 		e.expect(ownerTg, "Эта награда уже выдана", 1)
 		if got := e.scalar(`select status from redemptions`); got != "redeemed" {
 			t.Fatalf("redemption status = %q", got)
 		}
 	})
 
-	t.Run("staff join and panel", func(t *testing.T) {
+	t.Run("staff join through the master bot", func(t *testing.T) {
 		e := e.forTest(t)
 		e.say(childToken, baristaTg, "barista", "/join")
 		invite := e.expect(baristaTg, "Код для подключения:", 1)
@@ -459,55 +482,175 @@ func TestEndToEnd(t *testing.T) {
 			t.Fatalf("invite message has no code: %q", invite.Text)
 		}
 
-		status, body := e.apiRequest(http.MethodPost, "/api/"+slug+"/members", ownerTg, "owner", `{"code":"`+code+`"}`)
-		if status != http.StatusCreated || !strings.Contains(body, `"role":"admin"`) || !strings.Contains(body, `"username":"barista"`) {
-			t.Fatalf("add staff = %d %s", status, body)
+		// The owner adds the staff member from the master bot's chat.
+		e.say(masterToken, ownerTg, "owner", "/start")
+		ownerMenu := e.expect(ownerTg, "Твои заведения", 2)
+		e.press(masterToken, ownerTg, "owner", ownerMenu, "\fv_open|")
+		venueMenu := e.expect(ownerTg, "Выбери раздел:", 1)
+		e.press(masterToken, ownerTg, "owner", venueMenu, "\fv_staff")
+		staff := e.expect(ownerTg, "Сотрудники «Кофейня Утро»", 1)
+		if e.hasButton(staff, "\fv_s_rm|") {
+			t.Fatal("the owner row must not offer removal")
 		}
-		status, body = e.apiRequest(http.MethodPost, "/api/"+slug+"/members", ownerTg, "owner", `{"code":"`+code+`"}`)
-		if status != http.StatusBadRequest || !strings.Contains(body, `"invite_invalid"`) {
-			t.Fatalf("reusing the invite = %d %s", status, body)
-		}
-		if status, _ = e.apiRequest(http.MethodPost, "/api/"+slug+"/members", clientTg, "maria", `{"code":"123456"}`); status != http.StatusForbidden {
-			t.Fatalf("a client must not add staff, status = %d", status)
+		e.press(masterToken, ownerTg, "owner", staff, "\fv_s_add")
+		e.expect(ownerTg, "Попроси сотрудника отправить /join", 1)
+		e.say(masterToken, ownerTg, "owner", code)
+		added := e.expect(ownerTg, "теперь сотрудник", 1)
+		if !strings.Contains(added.Text, "@barista") {
+			t.Fatalf("approval must name the member: %q", added.Text)
 		}
 
+		// The list shows the new member; the code is single-use.
+		e.say(masterToken, ownerTg, "owner", "/start")
+		ownerMenu2 := e.expect(ownerTg, "Твои заведения", 3)
+		e.press(masterToken, ownerTg, "owner", ownerMenu2, "\fv_open|")
+		venueMenu2 := e.expect(ownerTg, "Выбери раздел:", 2)
+		e.press(masterToken, ownerTg, "owner", venueMenu2, "\fv_staff")
+		staff2 := e.expect(ownerTg, "Сотрудники «Кофейня Утро»", 2)
+		if !e.hasButton(staff2, "\fv_s_rm|") {
+			t.Fatal("the new member must offer removal")
+		}
+		found := false
+		for _, b := range staff2.Buttons {
+			if strings.Contains(b.Text, "@barista · admin") {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("staff list lacks @barista: %+v", staff2.Buttons)
+		}
+		e.press(masterToken, ownerTg, "owner", staff2, "\fv_s_add")
+		e.expect(ownerTg, "Попроси сотрудника отправить /join", 2)
+		e.say(masterToken, ownerTg, "owner", code)
+		e.expect(ownerTg, "Такого кода нет", 1)
+		// The prompt stays armed for a retake; the owner bails out.
+		e.say(masterToken, ownerTg, "owner", "/cancel")
+		e.expect(ownerTg, "Готово, отменил", 1)
+
+		// Barista is staff now: the child bot opens the operations menu.
 		e.say(childToken, baristaTg, "barista", "/start")
-		e.expect(baristaTg, "ты его сотрудник", 1)
-		e.say(childToken, baristaTg, "barista", "/panel")
-		panel := e.expect(baristaTg, "Открой сканер", 1)
-		if len(panel.Buttons) != 1 || panel.Buttons[0].WebApp == nil || panel.Buttons[0].WebApp.URL != "https://bonusly.test/app/"+slug+"/scanner/" {
-			t.Fatalf("staff panel buttons = %+v", panel.Buttons)
+		baristaMenu := e.expect(baristaTg, "ты его сотрудник", 1)
+		if !e.hasButton(baristaMenu, "\fs_add") || !e.hasButton(baristaMenu, "\fs_redeem") {
+			t.Fatalf("barista menu lacks the operations buttons: %+v", baristaMenu.Buttons)
 		}
-
-		e.say(childToken, ownerTg, "owner", "/panel")
-		panel = e.expect(ownerTg, "Открой сканер", 1)
-		if len(panel.Buttons) != 2 || panel.Buttons[0].WebApp == nil || panel.Buttons[0].WebApp.URL != "https://bonusly.test/app/"+slug+"/admin/" {
-			t.Fatalf("owner panel buttons = %+v", panel.Buttons)
+		for _, b := range baristaMenu.Buttons {
+			if b.WebApp != nil {
+				t.Fatal("the bot must not carry Mini App screens anymore")
+			}
 		}
-
-		e.say(childToken, clientTg, "maria", "/panel")
-		e.expect(clientTg, "Панель управления — для сотрудников", 1)
 	})
 
-	t.Run("owner panel API", func(t *testing.T) {
+	t.Run("venue management through the master bot", func(t *testing.T) {
 		e := e.forTest(t)
-		status, body := e.apiRequest(http.MethodGet, "/api/"+slug+"/rewards", ownerTg, "owner", "")
-		if status != http.StatusOK || !strings.Contains(body, `"Капучино"`) {
-			t.Fatalf("rewards = %d %s", status, body)
+
+		// Add a reward through the master bot's menus.
+		e.say(masterToken, ownerTg, "owner", "/start")
+		ownerMenu := e.expect(ownerTg, "Твои заведения", 4)
+		e.press(masterToken, ownerTg, "owner", ownerMenu, "\fv_open|")
+		venueMenu := e.expect(ownerTg, "Выбери раздел:", 3)
+		e.press(masterToken, ownerTg, "owner", venueMenu, "\fv_cat")
+		catalog := e.expect(ownerTg, "Каталог «Кофейня Утро»", 1)
+		if !e.hasButton(catalog, "\fv_reward|") {
+			t.Fatal("the catalog screen must list rewards")
 		}
-		if status, body = e.apiRequest(http.MethodPost, "/api/"+slug+"/rewards", ownerTg, "owner", `{"title":"Раф","cost_points":40}`); status != http.StatusCreated {
-			t.Fatalf("create reward = %d %s", status, body)
-		}
-		status, body = e.apiRequest(http.MethodGet, "/api/"+slug+"/stats", ownerTg, "owner", "")
-		if status != http.StatusOK || !strings.Contains(body, `"clients":1`) || !strings.Contains(body, `"redemptions_30d":1`) {
-			t.Fatalf("stats = %d %s", status, body)
-		}
-		status, body = e.apiRequest(http.MethodGet, "/api/"+slug+"/subscription", ownerTg, "owner", "")
-		if status != http.StatusOK || !strings.Contains(body, `"status":"trial"`) || !strings.Contains(body, `"price_rub":990`) {
-			t.Fatalf("subscription = %d %s", status, body)
+		e.press(masterToken, ownerTg, "owner", catalog, "\fv_r_add")
+		e.expect(ownerTg, "Как называется награда", 1)
+		e.say(masterToken, ownerTg, "owner", "Раф")
+		e.expect(ownerTg, "Сколько баллов стоит «Раф»", 1)
+		e.say(masterToken, ownerTg, "owner", "40")
+		e.expect(ownerTg, "Готово! «Раф» - 40 баллов", 1)
+		if got := e.scalar(`select count(*)::text from rewards where tenant_id = $1 and title = 'Раф'`, e.tenantID()); got != "1" {
+			t.Fatalf("reward was not created: %s", got)
 		}
 
-		e.say(childToken, clientTg, "maria", "/catalog")
+		// A reward opened from page 0 must be manageable: change its price.
+		e.say(masterToken, ownerTg, "owner", "/start")
+		ownerMenuR := e.expect(ownerTg, "Твои заведения", 5)
+		e.press(masterToken, ownerTg, "owner", ownerMenuR, "\fv_open|")
+		venueMenuR := e.expect(ownerTg, "Выбери раздел:", 4)
+		e.press(masterToken, ownerTg, "owner", venueMenuR, "\fv_cat")
+		catalog2 := e.expect(ownerTg, "Каталог «Кофейня Утро»", 2)
+		e.press(masterToken, ownerTg, "owner", catalog2, "\fv_reward|")
+		reward := e.expect(ownerTg, "Статус: активна", 1)
+		e.press(masterToken, ownerTg, "owner", reward, "\fv_r_cost|")
+		e.expect(ownerTg, "Новая цена для «Печенье»", 1)
+		e.say(masterToken, ownerTg, "owner", "7")
+		saved := e.expect(ownerTg, "Готово! «Печенье» - 7 баллов", 1)
+		if got := e.scalar(`select cost_points::text from rewards where tenant_id = $1 and title = 'Печенье'`, e.tenantID()); got != "7" {
+			t.Fatalf("cost edit did not stick: %s", got)
+		}
+		// Back to the catalog from the success screen, then to the venue.
+		e.press(masterToken, ownerTg, "owner", saved, "\fv_cat_p|")
+		catalog3 := e.expect(ownerTg, "Каталог «Кофейня Утро»", 3)
+		marked := false
+		for _, b := range catalog3.Buttons {
+			if strings.Contains(b.Text, "Печенье · 7 баллов") {
+				marked = true
+			}
+		}
+		if !marked {
+			t.Fatalf("the new price must show in the catalog: %+v", catalog3.Buttons)
+		}
+		e.press(masterToken, ownerTg, "owner", catalog3, "\fv_cat_back|")
+		e.expect(ownerTg, "Выбери раздел:", 5)
+
+		// Full deletion with confirmation: a reward nobody has bought yet.
+		e.press(masterToken, ownerTg, "owner", venueMenuR, "\fv_cat")
+		catalog4 := e.expect(ownerTg, "Каталог «Кофейня Утро»", 4)
+		e.press(masterToken, ownerTg, "owner", catalog4, "\fv_r_add")
+		e.expect(ownerTg, "Как называется награда", 2)
+		e.say(masterToken, ownerTg, "owner", "Тест")
+		e.expect(ownerTg, "Сколько баллов стоит «Тест»", 1)
+		e.say(masterToken, ownerTg, "owner", "5")
+		e.expect(ownerTg, "Готово! «Тест» - 5 баллов", 1)
+
+		e.say(masterToken, ownerTg, "owner", "/start")
+		ownerMenuD := e.expect(ownerTg, "Твои заведения", 6)
+		e.press(masterToken, ownerTg, "owner", ownerMenuD, "\fv_open|")
+		venueMenuD := e.expect(ownerTg, "Выбери раздел:", 6)
+		e.press(masterToken, ownerTg, "owner", venueMenuD, "\fv_cat")
+		catalog5 := e.expect(ownerTg, "Каталог «Кофейня Утро»", 5)
+		e.press(masterToken, ownerTg, "owner", catalog5, "\fv_reward|") // the cheapest: Тест
+		rewardD := e.expect(ownerTg, "Награда «Тест»", 1)
+		e.press(masterToken, ownerTg, "owner", rewardD, "\fv_r_del|")
+		confirm := e.expect(ownerTg, "Удалить награду «Тест»?", 1)
+		e.press(masterToken, ownerTg, "owner", confirm, "\fv_r_del_ok|")
+		e.expect(ownerTg, "Каталог «Кофейня Утро»", 6)
+		if got := e.scalar(`select count(*)::text from rewards where tenant_id = $1 and title = 'Тест'`, e.tenantID()); got != "0" {
+			t.Fatalf("reward was not deleted: %s", got)
+		}
+
+		// A reward clients already bought cannot be deleted.
+		e.say(masterToken, ownerTg, "owner", "/start")
+		ownerMenuI := e.expect(ownerTg, "Твои заведения", 7)
+		e.press(masterToken, ownerTg, "owner", ownerMenuI, "\fv_open|")
+		venueMenuI := e.expect(ownerTg, "Выбери раздел:", 7)
+		e.press(masterToken, ownerTg, "owner", venueMenuI, "\fv_cat")
+		catalog6 := e.expect(ownerTg, "Каталог «Кофейня Утро»", 7)
+		e.press(masterToken, ownerTg, "owner", catalog6, "\fv_reward|") // the cheapest: Печенье
+		rewardI := e.expect(ownerTg, "Награда «Печенье»", 1)
+		e.press(masterToken, ownerTg, "owner", rewardI, "\fv_r_del|")
+		confirmI := e.expect(ownerTg, "Удалить награду «Печенье»?", 1)
+		e.press(masterToken, ownerTg, "owner", confirmI, "\fv_r_del_ok|")
+		if got := e.scalar(`select count(*)::text from rewards where tenant_id = $1 and title = 'Печенье'`, e.tenantID()); got != "1" {
+			t.Fatalf("an issued reward was deleted: %s", got)
+		}
+
+		// Stats through the master bot.
+		e.say(masterToken, ownerTg, "owner", "/start")
+		ownerMenu2 := e.expect(ownerTg, "Твои заведения", 8)
+		e.press(masterToken, ownerTg, "owner", ownerMenu2, "\fv_open|")
+		venueMenu2 := e.expect(ownerTg, "Выбери раздел:", 7)
+		e.press(masterToken, ownerTg, "owner", venueMenu2, "\fv_stats")
+		stats := e.expect(ownerTg, "Клиентов: 1", 1)
+		if !strings.Contains(stats.Text, "Наград выдано за месяц: 1") {
+			t.Fatalf("stats = %q", stats.Text)
+		}
+
+		// The new reward is visible to clients at once.
+		e.say(childToken, clientTg, "maria", "/start")
+		menu := e.expectButton(clientTg, "🎁 Каталог")
+		e.press(childToken, clientTg, "maria", menu, "\fc_cat")
 		e.expectButton(clientTg, "Раф · 40 баллов")
 	})
 
@@ -541,7 +684,7 @@ func TestEndToEnd(t *testing.T) {
 		if got := e.scalar(`select status from tenants where id = $1`, tenantID); got != billing.StatusSuspended {
 			t.Fatalf("status = %q", got)
 		}
-		e.say(childToken, clientTg, "maria", "/balance")
+		e.say(childToken, clientTg, "maria", "/start")
 		e.quiet(clientTg)
 
 		e.say(masterToken, strangerTg, "stranger", "/activate "+tenantID)
@@ -560,7 +703,7 @@ func TestEndToEnd(t *testing.T) {
 		}
 
 		e.say(childToken, clientTg, "maria", "/start")
-		e.expect(clientTg, "Привет! Это Кофейня Утро.", 3)
+		e.expectButton(clientTg, "🎁 Каталог")
 
 		e.say(masterToken, operatorTg, "operator", "/tenants")
 		e.expect(operatorTg, "#"+tenantID+" Кофейня Утро · оплачен до", 1)

@@ -11,17 +11,8 @@ import (
 
 var pageRx = regexp.MustCompile(`^[a-z]+$`)
 
-// mountWeb serves the embedded Mini Apps and the legal pages. Assets under
-// assets/ and vendor/ are shared by every tenant; the {slug} in an app URL
-// only tells the frontend which tenant's API to call.
+// mountWeb serves the embedded legal pages.
 func mountWeb(r chi.Router, fsys http.FileSystem) {
-	assets := http.StripPrefix("/app/", http.FileServer(fsys))
-	r.Handle("/app/assets/*", assets)
-	r.Handle("/app/vendor/*", assets)
-	for _, app := range []string{"admin", "scanner"} {
-		r.Get("/app/{slug}/"+app, serveFile(fsys, app+"/index.html"))
-		r.Get("/app/{slug}/"+app+"/*", serveFile(fsys, app+"/index.html"))
-	}
 	r.Get("/legal/{page}", func(w http.ResponseWriter, req *http.Request) {
 		page := chi.URLParam(req, "page")
 		if !pageRx.MatchString(page) {

@@ -14,7 +14,6 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/Uikola/bonusly/internal/api"
 	"github.com/Uikola/bonusly/internal/bot"
 )
 
@@ -23,9 +22,7 @@ type Opts struct {
 	Logger   *slog.Logger
 	Registry *bot.Registry
 	Pool     *pgxpool.Pool
-	// API mounts the Mini App REST API when non-nil.
-	API *api.Opts
-	// Web serves the embedded Mini App static files when non-nil.
+	// Web serves the embedded legal pages when non-nil.
 	Web http.FileSystem
 	// Ready holds extra readiness checks, e.g. "child bots are loaded".
 	// /readyz reports 503 while any of them fails.
@@ -43,9 +40,6 @@ func New(o Opts) http.Handler {
 	r.Get("/healthz", o.healthz)
 	r.Get("/readyz", o.readyz)
 	r.Post("/webhook/{path}", o.webhook)
-	if o.API != nil {
-		api.Mount(r, *o.API)
-	}
 	if o.Web != nil {
 		mountWeb(r, o.Web)
 	}

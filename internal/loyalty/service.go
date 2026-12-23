@@ -500,6 +500,32 @@ func (s *Service) Members(ctx context.Context, tenantID int64) ([]gen.Member, er
 	return members, nil
 }
 
+// ErrRewardInUse marks a reward that clients already bought: it cannot be
+// deleted because it is part of their history.
+var ErrRewardInUse = errors.New("loyalty: reward already issued")
+
+// DeleteReward removes a reward completely. Rewards that clients already
+// bought cannot be deleted: they are part of the redemption history.
+func (s *Service) DeleteReward(ctx context.Context, tenantID, rewardID int64) error {
+	n, err := s.q.CountRewardRedemptions(ctx, gen.CountRewardRedemptionsParams{
+		TenantID: tenantID, RewardID: rewardID,
+	})
+	if err != nil {
+		return fmt.Errorf("count reward redemptions: %w", err)
+	}
+	if n > 0 {
+		return ErrRewardInUse
+	}
+	deleted, err := s.q.DeleteReward(ctx, gen.DeleteRewardParams{TenantID: tenantID, ID: rewardID})
+	if err != nil {
+		return fmt.Errorf("delete reward: %w", err)
+	}
+	if deleted == 0 {
+		return ErrRewardUnavailable
+	}
+	return nil
+}
+
 // RemoveMember deletes a staff member. The owner cannot be removed.
 func (s *Service) RemoveMember(ctx context.Context, tenantID, memberID int64) error {
 	member, err := s.q.GetMemberByID(ctx, gen.GetMemberByIDParams{TenantID: tenantID, ID: memberID})

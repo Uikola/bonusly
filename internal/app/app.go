@@ -14,7 +14,6 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/Uikola/bonusly/internal/api"
 	"github.com/Uikola/bonusly/internal/billing"
 	"github.com/Uikola/bonusly/internal/bot"
 	"github.com/Uikola/bonusly/internal/bot/child"
@@ -151,6 +150,7 @@ func Build(ctx context.Context, cfg config.Config) (a *App, err error) {
 		Queries:         queries,
 		Tenants:         tenantsSvc,
 		AttachChild:     manager.Attach,
+		Loyalty:         loyaltySvc,
 		Billing:         scheduler,
 		PaymentDetails:  cfg.PaymentDetails,
 		PlatformAdminID: cfg.PlatformAdminTgID,
@@ -184,16 +184,7 @@ func Build(ctx context.Context, cfg config.Config) (a *App, err error) {
 			Logger:   logger,
 			Registry: registry,
 			Pool:     pool,
-			API: &api.Opts{
-				Store:          queries,
-				Loyalty:        loyaltySvc,
-				Cipher:         cipher,
-				DataDir:        cfg.DataDir,
-				MasterUsername: masterSvc.Bot().Me.Username,
-				MaxInitDataAge: cfg.InitDataMaxAge,
-				Logger:         logger,
-			},
-			Web: http.FS(web.FS),
+			Web:      http.FS(web.FS),
 			Ready: []func() error{func() error {
 				if !manager.Loaded() {
 					return errors.New("child bots not loaded")

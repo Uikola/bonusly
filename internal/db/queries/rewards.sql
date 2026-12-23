@@ -33,3 +33,12 @@ UPDATE rewards
 SET photo_path = $2
 WHERE tenant_id = $1 AND id = $3
 RETURNING *;
+
+-- name: CountRewardRedemptions :one
+SELECT count(*)
+FROM redemptions
+WHERE tenant_id = $1 AND reward_id = $2;
+
+-- name: DeleteReward :execrows
+DELETE FROM rewards
+WHERE tenant_id = $1 AND id = $2;
